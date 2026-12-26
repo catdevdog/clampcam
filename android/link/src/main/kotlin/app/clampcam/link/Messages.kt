@@ -1,0 +1,90 @@
+package app.clampcam.link
+
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@OptIn(ExperimentalSerializationApi::class)
+val LinkJson = Json {
+    classDiscriminator = "t"
+    encodeDefaults = true
+    explicitNulls = false
+    ignoreUnknownKeys = true
+}
+
+@Serializable
+data class PcHello(val protocol: Int, val role: String, val name: String, val app: String)
+
+@Serializable
+data class PhoneHello(
+    val protocol: Int = PROTOCOL_VERSION,
+    val role: String = "phone",
+    val name: String,
+    val app: String,
+    val lenses: List<Lens>,
+)
+
+@Serializable
+data class Lens(
+    val id: String,
+    val facing: String,
+    @SerialName("zoom_min") val zoomMin: Float,
+    @SerialName("zoom_max") val zoomMax: Float,
+    /** `[가로, 세로]` 목록. */
+    val sizes: List<List<Int>>,
+    @SerialName("max_fps") val maxFps: Int,
+    val torch: Boolean,
+)
+
+/** PC → 폰 */
+@Serializable
+sealed interface Command {
+    @Serializable
+    @SerialName("start")
+    data class Start(val lens: String, val width: Int, val height: Int, val fps: Int, val bitrate: Int) : Command
+
+    @Serializable
+    @SerialName("stop")
+    data object Stop : Command
+
+    @Serializable
+    @SerialName("set")
+    data class Set(
+        val zoom: Float? = null,
+        val ev: Float? = null,
+        @SerialName("focus_lock") val focusLock: Boolean? = null,
+        @SerialName("wb_lock") val wbLock: Boolean? = null,
+        val torch: Boolean? = null,
+    ) : Command
+
+    @Serializable
+    @SerialName("keyframe")
+    data object Keyframe : Command
+}
+
+/** 폰 → PC */
+@Serializable
+sealed interface Event {
+    @Serializable
+    @SerialName("state")
+    data class State(
+        val streaming: Boolean,
+        val lens: String,
+        val width: Int = 0,
+        val height: Int = 0,
+        val fps: Int = 0,
+        val zoom: Float = 1f,
+        val reason: String? = null,
+    ) : Event
+}
+
+object StopReason {
+    const val CAMERA_IN_USE = "camera_in_use"
+    const val CAMERA_ERROR = "camera_error"
+    const val PERMISSION = "permission"
+    const val STOPPED_ON_PHONE = "stopped_on_phone"
+}
+
+@Serializable
+data class ErrorMessage(val code: String, val message: String)

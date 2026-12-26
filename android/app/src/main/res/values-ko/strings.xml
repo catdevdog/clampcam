@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connect_title">PC에 연결</string>
+    <string name="step_done">완료</string>
+    <string name="step_now">지금 할 일</string>
+    <string name="step_todo">아직 안 됨</string>
+    <string name="step_permission">카메라 권한 허용</string>
+    <string name="step_permission_help">카메라 영상을 PC로 보내는 데 필요합니다.</string>
+    <string name="step_permission_action">카메라 허용</string>
+    <string name="step_permission_blocked_help">카메라 권한이 꺼져 있습니다. 앱 설정에서 켜세요.</string>
+    <string name="step_permission_blocked_action">앱 설정 열기</string>
+    <string name="step_debugging">USB 디버깅 켜기</string>
+    <string name="step_debugging_help">개발자 옵션에서 USB 디버깅을 켜세요.</string>
+    <string name="step_debugging_action">개발자 옵션 열기</string>
+    <string name="step_developer_help">먼저 빌드번호를 7번 누르세요. 삼성 폰은 소프트웨어 정보 안에 있습니다.</string>
+    <string name="step_developer_action">휴대전화 정보 열기</string>
+    <string name="step_cable">케이블로 PC에 연결</string>
+    <string name="step_cable_help">데이터 전송이 되는 케이블을 쓰세요. 충전 전용 케이블은 감지되지 않습니다.</string>
+    <string name="step_pc">PC에서 Clampcam 시작</string>
+    <string name="step_pc_help">이 폰에 USB 디버깅 허용 창이 나오면 허용을 누르세요.</string>
+
+    <string name="connected_title">%1$s에 연결됨</string>
+    <string name="connected_body">카메라가 꺼져 있습니다. PC에서 송출을 시작하세요.</string>
+    <string name="connected_stopped">송출을 중지했습니다. 다시 시작하려면 PC에서 시작하세요.</string>
+    <string name="connected_in_use">다른 앱이 카메라를 사용 중입니다. 그 앱을 닫고 PC에서 다시 시작하세요.</string>
+    <string name="connected_error">카메라를 열 수 없습니다. 이 앱을 다시 연 뒤 시도하세요.</string>
+
+    <string name="live">송출 중 %1$s</string>
+    <string name="live_to">%1$s, USB로 연결됨</string>
+    <string name="live_stop">송출 중지</string>
+    <string name="live_front">전면 카메라</string>
+    <string name="live_back">후면 카메라</string>
+    <string name="live_upright">폰을 가로로 놓으면 더 선명합니다.</string>
+    <string name="live_dims">잠시 뒤 화면이 어두워집니다. 송출은 계속됩니다.</string>
+    <string name="zoom">%1$s 줌</string>
+    <string name="preview">카메라 미리보기</string>
+
+    <string name="dim_live">송출 중</string>
+    <string name="dim_wake">화면을 누르면 다시 켜집니다</string>
+
+    <string name="notification_channel">카메라 상태</string>
+    <string name="notification_waiting">PC 연결을 기다리는 중</string>
+    <string name="notification_live">%1$s로 송출 중</string>
+    <string name="notification_stop">송출 중지</string>
+    <string name="notification_quit">종료</string>
+</resources>

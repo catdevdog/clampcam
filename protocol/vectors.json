@@ -1,0 +1,21 @@
+{
+  "binary": [
+    {"name": "ping", "kind": 5, "flags": 0, "payload": "0000000000000007", "frame": "05000000000000080000000000000007"},
+    {"name": "pong", "kind": 6, "flags": 0, "payload": "000000000000000700000000000f4240", "frame": "0600000000000010000000000000000700000000000f4240"},
+    {"name": "video key", "kind": 4, "flags": 1, "payload": "00000000000f42400000000165", "frame": "040100000000000d00000000000f42400000000165"},
+    {"name": "video config", "kind": 3, "flags": 0, "payload": "00000001670000000168", "frame": "030000000000000a00000001670000000168"},
+    {"name": "ack", "kind": 8, "flags": 0, "payload": "00000000000f4240", "frame": "080000000000000800000000000f4240"},
+    {"name": "empty unknown", "kind": 200, "flags": 0, "payload": "", "frame": "c800000000000000"}
+  ],
+  "json": [
+    {"name": "pc hello", "as": "pc_hello", "json": {"protocol": 1, "role": "pc", "name": "작업실 PC", "app": "0.1.0"}},
+    {"name": "phone hello", "as": "phone_hello", "json": {"protocol": 1, "role": "phone", "name": "Galaxy S24", "app": "0.1.0", "lenses": [{"id": "back", "facing": "back", "zoom_min": 0.5, "zoom_max": 10.0, "sizes": [[1920, 1080], [1280, 720]], "max_fps": 30, "torch": true}]}},
+    {"name": "start", "as": "command", "json": {"t": "start", "lens": "back", "width": 1920, "height": 1080, "fps": 30, "bitrate": 8000000}},
+    {"name": "stop", "as": "command", "json": {"t": "stop"}},
+    {"name": "keyframe", "as": "command", "json": {"t": "keyframe"}},
+    {"name": "set partial", "as": "command", "json": {"t": "set", "zoom": 1.5, "torch": false}},
+    {"name": "state", "as": "event", "json": {"t": "state", "streaming": true, "lens": "back", "width": 1920, "height": 1080, "fps": 30, "zoom": 1.0}},
+    {"name": "state with reason", "as": "event", "json": {"t": "state", "streaming": false, "lens": "back", "width": 0, "height": 0, "fps": 0, "zoom": 1.0, "reason": "camera_in_use"}},
+    {"name": "error", "as": "error", "json": {"code": "version", "message": "protocol 2 required"}}
+  ]
+}

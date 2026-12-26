@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Clampcam</string>
+
+    <string name="connect_title">Connect to your PC</string>
+    <string name="step_done">Done</string>
+    <string name="step_now">Now</string>
+    <string name="step_todo">Not yet</string>
+    <string name="step_permission">Allow camera access</string>
+    <string name="step_permission_help">Clampcam sends the camera picture to your PC.</string>
+    <string name="step_permission_action">Allow camera</string>
+    <string name="step_permission_blocked_help">Camera access is turned off. Turn it on in app settings.</string>
+    <string name="step_permission_blocked_action">Open app settings</string>
+    <string name="step_debugging">Turn on USB debugging</string>
+    <string name="step_debugging_help">In Developer options, turn on USB debugging.</string>
+    <string name="step_debugging_action">Open Developer options</string>
+    <string name="step_developer_help">First, tap Build number seven times. On Samsung phones it is under Software information.</string>
+    <string name="step_developer_action">Open About phone</string>
+    <string name="step_cable">Connect the cable to your PC</string>
+    <string name="step_cable_help">Use a cable that carries data. A charge-only cable is not detected.</string>
+    <string name="step_pc">Start Clampcam on your PC</string>
+    <string name="step_pc_help">If this phone asks to allow USB debugging, tap Allow.</string>
+
+    <string name="connected_title">Connected to %1$s</string>
+    <string name="connected_body">The camera is off. Start it from your PC.</string>
+    <string name="connected_stopped">You stopped the camera. Start it again from your PC.</string>
+    <string name="connected_in_use">Another app is using the camera. Close that app, then start again from your PC.</string>
+    <string name="connected_error">The camera could not be opened. Restart this app, then try again.</string>
+
+    <string name="live">Live %1$s</string>
+    <string name="live_to">To %1$s over USB</string>
+    <string name="live_stop">Stop</string>
+    <string name="live_front">Front camera</string>
+    <string name="live_back">Back camera</string>
+    <string name="live_upright">Turn the phone sideways for a sharper picture.</string>
+    <string name="live_dims">The screen will dim soon. The camera stays on.</string>
+    <string name="zoom">Zoom %1$s</string>
+    <string name="preview">Camera preview</string>
+
+    <string name="dim_live">Live</string>
+    <string name="dim_wake">Tap to turn the screen back on</string>
+
+    <string name="notification_channel">Camera status</string>
+    <string name="notification_waiting">Waiting for your PC</string>
+    <string name="notification_live">Sending the camera to %1$s</string>
+    <string name="notification_stop">Stop</string>
+    <string name="notification_quit">Quit</string>
+</resources>

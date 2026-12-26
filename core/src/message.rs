@@ -1,0 +1,89 @@
+//! JSON 메시지.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PcHello {
+    pub protocol: u32,
+    pub role: String,
+    pub name: String,
+    pub app: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhoneHello {
+    pub protocol: u32,
+    pub role: String,
+    pub name: String,
+    pub app: String,
+    pub lenses: Vec<Lens>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Lens {
+    pub id: String,
+    pub facing: String,
+    pub zoom_min: f32,
+    pub zoom_max: f32,
+    pub sizes: Vec<(u32, u32)>,
+    pub max_fps: u32,
+    pub torch: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Start {
+    pub lens: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Set {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ev: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus_lock: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wb_lock: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub torch: Option<bool>,
+}
+
+/// PC → 폰
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Command {
+    Start(Start),
+    Stop,
+    Set(Set),
+    Keyframe,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct State {
+    pub streaming: bool,
+    pub lens: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub zoom: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// 폰 → PC
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Event {
+    State(State),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ErrorMessage {
+    pub code: String,
+    pub message: String,
+}
