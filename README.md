@@ -5,12 +5,12 @@
 Android 폰을 PC 카메라로 쓰는 앱입니다.
 
 > **개발 중입니다.** 지금은 USB로 연결한 폰을 Windows 11에서 카메라로 쓰는 단계까지 구현되어 있습니다.
-> 아직 실제 폰과 Zoom, OBS에서는 확인하지 않았습니다. Wi-Fi 연결과 PC 앱 화면은 없습니다.
+> 실제 폰 한 대와 Zoom에서 동작을 확인했습니다. OBS에서는 아직 확인하지 않았습니다. Wi-Fi 연결과 PC 앱 화면은 없습니다.
 
 | 기능 | 상태 |
 |---|---|
-| 폰 → USB → PC 영상 전송 (H.264, 최대 1080p60) | 구현. 실제 기기 검증 전 |
-| Windows 11 가상 카메라 (최대 1080p60) | 구현. 모의 폰으로 자동 시험 중 |
+| 폰 → USB → PC 영상 전송 (H.264, 최대 1080p60) | 구현. 실제 폰 한 대에서 확인 |
+| Windows 11 가상 카메라 (최대 1080p60) | 구현. Zoom에서 확인. 모의 폰으로 자동 시험 중 |
 | Wi-Fi 연결 | 예정 |
 | PC 앱 화면 | 예정. 지금은 명령줄 도구만 있음 |
 
@@ -88,6 +88,12 @@ Windows 11에서는 가상 카메라까지 시험할 수 있습니다. 관리자
 cargo build --release --workspace --example capture
 target\release\clampcam.exe install
 python scripts\vcam.py target\release\clampcam.exe target\release\examples\capture.exe
+```
+
+렌즈를 계속 바꿔도 앱이 종료되지 않는지는 앱을 설치한 폰이나 에뮬레이터를 adb로 연결하고 시험합니다.
+
+```
+python3 scripts/lens.py
 ```
 
 ## 구조

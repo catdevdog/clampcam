@@ -141,6 +141,10 @@ def main() -> None:
                 for quick in (lens, lenses[(i + 1) % 2]):
                     phone.start(quick)
                     time.sleep(random.uniform(0, 0.15))
+            # 송출을 껐다 켤 때도 카메라를 닫음.
+            if i % 5 == 2:
+                phone.send(CONTROL, {"t": "stop"})
+                time.sleep(random.uniform(0, 0.3))
             phone.start(lens)
             time.sleep(0.01)
             problem = phone.wait(lens)

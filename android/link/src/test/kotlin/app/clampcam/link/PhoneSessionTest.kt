@@ -142,10 +142,13 @@ class PhoneSessionTest {
         assertEquals(Command.Set(zoom = 2f), call())
         assertEquals(2f, state().zoom)
 
-        // 전면은 30fps까지만 지원.
+        // 전면은 30fps까지만 지원하지만, 돌아올 때를 위해 PC가 요청한 60을 유지함.
         session.switchLens(front)
-        assertEquals(Command.Start("front", 1280, 720, 30, 8_000_000), call())
+        assertEquals(Command.Start("front", 1280, 720, 60, 8_000_000), call())
         assertEquals("front", state().lens)
+        session.switchLens(back)
+        assertEquals(Command.Start("back", 1280, 720, 60, 8_000_000), call())
+        assertEquals("back", state().lens)
 
         session.stopFromPhone()
         assertEquals("stop", call())

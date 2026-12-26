@@ -99,7 +99,8 @@ class PhoneSession(
     /** 폰 화면에서 렌즈를 바꿈. */
     fun switchLens(lens: Lens) {
         val current = request ?: return
-        start(current.copy(lens = lens.id, fps = minOf(current.fps, lens.maxFps)))
+        // 렌즈가 못 내는 fps는 카메라가 낮춤. 여기서 낮추면 원래 렌즈로 돌아와도 낮은 채로 남음.
+        start(current.copy(lens = lens.id))
     }
 
     /** 폰 화면에서 배율을 바꿈. */
