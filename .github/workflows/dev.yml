@@ -41,8 +41,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
+        long: ["", "--minutes 10"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 20
     env: { PYTHONUTF8: 1 }
     steps:
       - uses: actions/checkout@v7
@@ -57,9 +58,11 @@ jobs:
         run: |
           foreach ($k in 'webcam', 'webcam\NonPackaged') { reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$k" /v Value /d Allow /f }
           reg add HKLM\SOFTWARE\Clampcam /v Log /d C:\Windows\Temp\clampcam.log /f
+          New-Item C:\Windows\Temp\clampcam.log
+          icacls C:\Windows\Temp\clampcam.log /grant '*S-1-1-0:(M)'
           out\clampcam.exe install
           reg query "HKLM\SOFTWARE\Classes\CLSID\{97209321-BB20-48C2-A2E9-C74DBBB23EA4}" /s
-      - run: python scripts/vcam.py out/clampcam.exe out/capture64.exe out/capture32.exe
+      - run: python scripts/vcam.py ${{ matrix.long }} out/clampcam.exe out/capture64.exe out/capture32.exe
       - if: always()
         shell: pwsh
         run: |

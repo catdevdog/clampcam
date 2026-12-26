@@ -20,8 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: windows, os: windows-latest, file: clampcam.exe }
-          - { name: linux, os: ubuntu-latest, file: clampcam }
+          - { name: windows, os: windows-latest }
+          - { name: linux, os: ubuntu-latest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -32,7 +32,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: clampcam-${{ matrix.name }}
-          path: target/release/${{ matrix.file }}
+          path: |
+            target/release/clampcam
+            target/release/clampcam.exe
+            target/release/clampcam_vcam.dll
           if-no-files-found: error
 
   android:
@@ -101,3 +104,46 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends ffmpeg
           chmod +x target/release/clampcam
       - run: python scripts/interop.py target/release/${{ matrix.file }}
+
+  # 배포용은 x64뿐이지만, 실제 Windows 11에서 도는 러너가 ARM뿐이라 거기서도 시험함.
+  camera:
+    name: 가상 카메라 시험 (${{ matrix.name }})
+    needs: android
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows Server 2025, os: windows-latest }
+          - { name: Windows 11, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/download-artifact@v8
+        with:
+          name: fakephone
+          path: android/fakephone/build/install/fakephone
+      - run: choco install ffmpeg --no-progress -y
+      - run: cargo build --locked --release --workspace --lib --bins --example capture
+      # 32비트 앱에서도 보이는지 확인.
+      - run: |
+          rustup target add i686-pc-windows-msvc
+          cargo build --locked --release -p clampcam-vcam --example capture --target i686-pc-windows-msvc
+      - name: 카메라 접근 허용과 등록
+        run: |
+          foreach ($k in 'webcam', 'webcam\NonPackaged') { reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$k" /v Value /d Allow /f }
+          reg add HKLM\SOFTWARE\Clampcam /v Log /d C:\Windows\Temp\clampcam.log /f
+          target/release/clampcam.exe install
+      - run: python scripts/vcam.py target/release/clampcam.exe target/release/examples/capture.exe target/i686-pc-windows-msvc/release/examples/capture.exe
+      - if: always()
+        run: Get-Content C:\Windows\Temp\clampcam.log
+      - run: |
+          target/release/clampcam.exe uninstall
+          if (Test-Path 'HKLM:\SOFTWARE\Classes\CLSID\{97209321-BB20-48C2-A2E9-C74DBBB23EA4}') { exit 1 }
+          exit 0

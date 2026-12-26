@@ -15,7 +15,7 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use crate::log::log;
 use crate::pace::{Next, Pace};
 use crate::scale::Target;
-use crate::shared::Shared;
+use crate::shared::{Shared, Timer};
 use crate::source::{attributes, event_queue, no_controls};
 
 pub const STREAM_ID: u32 = 0;
@@ -25,7 +25,6 @@ pub struct Stream {
     pub attributes: IMFAttributes,
     events: IMFMediaEventQueue,
     descriptor: IMFStreamDescriptor,
-    shared: Arc<Shared>,
     state: Mutex<State>,
 }
 
@@ -57,7 +56,6 @@ impl Stream {
                 attributes,
                 events: MFCreateEventQueue()?,
                 descriptor,
-                shared: Arc::new(Shared::create()?),
                 state: Default::default(),
             })
         }
@@ -132,7 +130,10 @@ impl Stream {
         state.paused = false;
         state.worker = Some(Worker::start(Job {
             events: self.events.clone(),
-            shared: self.shared.clone(),
+            // Windows는 카메라를 켤 때 이 DLL을 PC 도구 안에서도 불러옴. 거기서는 공유 메모리를 만들
+            // 권한이 없으므로, 서비스가 영상을 시작할 때 만듦.
+            shared: Shared::create()?,
+            timer: Timer::new()?,
             allocator,
             size: (width as usize, height as usize),
             fps,
@@ -208,7 +209,8 @@ struct Worker {
 
 struct Job {
     events: IMFMediaEventQueue,
-    shared: Arc<Shared>,
+    shared: Shared,
+    timer: Timer,
     allocator: IMFVideoSampleAllocator,
     size: (usize, usize),
     fps: u32,
@@ -285,8 +287,8 @@ impl Job {
                 match pace.next(now(), latest, still) {
                     Next::Wait(until) => {
                         // 신호를 다른 쪽이 가져갔을 수 있으므로 8ms마다 직접 확인함.
-                        let left = (until - now()).clamp(1_000, 8_000) as u64;
-                        self.shared.wait(Duration::from_micros(left));
+                        let left = (until - now()).clamp(100, 8_000) as u64;
+                        self.shared.wait(&self.timer, Duration::from_micros(left));
                         if queue.closed() {
                             return;
                         }

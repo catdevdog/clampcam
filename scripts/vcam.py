@@ -2,15 +2,20 @@
 """모의 폰의 영상이 가상 카메라를 거쳐 다른 앱까지 제대로 가는지 확인. Windows 11 전용.
 
 준비: interop.py의 준비 항목과 cargo build --release --example capture, clampcam install
-사용: scripts/vcam.py <clampcam.exe> <capture.exe> [다른 capture.exe ...]
+사용: scripts/vcam.py [--minutes <분>] <clampcam.exe> <capture.exe> [다른 capture.exe ...]
+
+--minutes를 주면 오래 켜 두는 시험만 함.
 """
 
+import ctypes
+import msvcrt
 import re
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from ctypes import wintypes
 from pathlib import Path
 
 from interop import PHONE
@@ -80,34 +85,79 @@ class Process:
 
 
 class UserProcess(Process):
-    """관리자 권한을 뺀 상태로 실행. 실제 사용자는 관리자 권한 없이 쓰므로."""
+    """관리자 권한을 뺀 상태로 실행. 실제로는 그렇게 쓰므로."""
 
     def __init__(self, args: list, tmp: Path) -> None:
-        self.log, self.name = tmp / "user.log", Path(args[0]).name
-        self.log.touch()
-        line = subprocess.list2cmdline(map(str, args))
-        inner = f'cmd /c "whoami /groups & {line}" > {self.log} 2>&1'
         # 관리자가 만든 임시 폴더는 일반 권한으로 열 수 없음.
         subprocess.run(["icacls", tmp, "/grant", "*S-1-5-4:(OI)(CI)F"], check=True, stdout=subprocess.DEVNULL)
-        batch = tmp / "user.cmd"
-        batch.write_text(f"@{inner}\n")
-        subprocess.run(["runas", "/trustlevel:0x20000", str(batch)], check=True, stdout=subprocess.DEVNULL)
+        self.log = tmp / "user.log"
+        output = self.log.open("wb")
+        self.pid = start_as_user(subprocess.list2cmdline(map(str, args)), msvcrt.get_osfhandle(output.fileno()))
 
     @property
     def lines(self) -> list[str]:
         return self.log.read_bytes().decode("utf-8", "replace").splitlines()
 
+    def finish(self, limit: float) -> None:
+        time.sleep(limit)
+        self.kill()
+
     def kill(self) -> None:
-        subprocess.run(["taskkill", "/f", "/im", self.name], stdout=subprocess.DEVNULL)
+        subprocess.run(["taskkill", "/f", "/pid", str(self.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def start_as_user(line: str, output: int) -> int:
+    """`runas /trustlevel`과 같은 권한에 무결성 수준까지 보통으로 낮춰 실행."""
+    api, kernel = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+
+    def ok(result: int) -> None:
+        if not result:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    class Label(ctypes.Structure):
+        _fields_ = [("sid", ctypes.c_void_p), ("attributes", wintypes.DWORD)]
+
+    class Startup(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("names", ctypes.c_void_p * 3), ("numbers", wintypes.DWORD * 7)]
+        _fields_ += [("flags", wintypes.DWORD), ("reserved", ctypes.c_void_p * 2), ("io", wintypes.HANDLE * 3)]
+
+    class Started(ctypes.Structure):
+        _fields_ = [("process", wintypes.HANDLE), ("thread", wintypes.HANDLE), ("pid", wintypes.DWORD)]
+        _fields_ += [("tid", wintypes.DWORD)]
+
+    level, token, sid = wintypes.HANDLE(), wintypes.HANDLE(), ctypes.c_void_p()
+    ok(api.SaferCreateLevel(2, 0x20000, 1, ctypes.byref(level), None))
+    ok(api.SaferComputeTokenFromLevel(level, None, ctypes.byref(token), 0, None))
+    ok(api.ConvertStringSidToSidW("S-1-16-8192", ctypes.byref(sid)))
+    label = Label(sid, 0x20)
+    ok(api.SetTokenInformation(token, 25, ctypes.byref(label), ctypes.sizeof(label)))
+    handle = wintypes.HANDLE(output)
+    ok(kernel.SetHandleInformation(handle, 1, 1))
+    startup, started = Startup(flags=0x100, io=(None, handle, handle)), Started()
+    startup.size = ctypes.sizeof(startup)
+    text = ctypes.create_unicode_buffer(line)
+    args = (None, text, None, None, True, 0x08000000, None, None, ctypes.byref(startup), ctypes.byref(started))
+    ok(api.CreateProcessAsUserW(token, *args))
+    return started.pid
+
+
+def cpu_seconds(pid: int) -> float:
+    out = subprocess.run(["powershell", "-c", f"(Get-Process -Id {pid}).CPU"], capture_output=True, text=True)
+    return float(out.stdout.strip().replace(",", ".") or 0)
+
+
+def service_pid() -> int:
+    out = subprocess.run(["sc", "queryex", "FrameServer"], capture_output=True, text=True).stdout
+    return int(re.search(r"PID\s*:\s*(\d+)", out)[1])
 
 
 class Capture:
     """카메라를 쓰는 앱 역할."""
 
-    def __init__(self, exe: str, size: tuple[int, int], fps: int, seconds: int, tmp: Path) -> None:
+    def __init__(self, exe: str, size: tuple[int, int], fps: int, seconds: int, tmp: Path, *mode: str) -> None:
         self.out = tmp / f"capture-{time.monotonic_ns()}.txt"
         self.seconds, self.fps = seconds, fps
-        self.process = Process([exe, *map(str, size), str(fps), str(seconds), self.out])
+        self.process = Process([exe, *map(str, size), str(fps), str(seconds), self.out, *mode])
 
     def frames(self) -> list[tuple[float, int | None, list[int]]]:
         """(받은 시각, 프레임 번호, 색 값). 시험 화면이 아니면 번호가 None."""
@@ -126,45 +176,56 @@ class Capture:
 
 
 def main() -> None:
-    clampcam, *captures = sys.argv[1:]
+    args = sys.argv[1:]
+    minutes = int(args[1]) if args[0] == "--minutes" else 0
+    clampcam, *captures = args[2:] if minutes else args
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         tmp = Path(folder)
         video = tmp / "in.h264"
         make_video(video)
+
+        who = UserProcess(["whoami", "/groups"], tmp)
+        who.wait_for("S-1-16-")
+        time.sleep(0.5)
+        groups = "\n".join(who.lines)
+        check("관리자 권한 없이 실행", "deny only" in groups and "S-1-16-8192" in groups, "보통 무결성 수준")
+
         phone = Process([*PHONE, video, "0"])
         port = phone.wait_for(r"대기 중: (\d+)")[1]
         camera = UserProcess([Path(clampcam).resolve(), "camera", "--addr", f"127.0.0.1:{port}"], tmp)
         try:
-            try:
-                camera.wait_for("송출 중")
-            except SystemExit as e:
-                check("일반 권한으로 실행", False, str(e))
-                camera = Process([clampcam, "camera", "--addr", f"127.0.0.1:{port}"])
-                camera.kill = camera.p.kill
-                camera.wait_for("송출 중")
-                camera.lines.append("S-1-5-32-544 대체 실행")
-            admin = next(l for l in camera.lines if "S-1-5-32-544" in l)
-            check("일반 권한으로 실행", "deny only" in admin, " ".join(admin.split()))
+            camera.wait_for("송출 중")
             began = int(phone.wait_for(r"재생 시작: (\d+)")[1]) / 1000
-            for exe in captures:
-                for size, fps in [((1920, 1080), 30), ((1280, 720), 30), ((640, 360), 30), ((1920, 1080), 60)]:
-                    normal(Capture(exe, size, fps, 5, tmp), f"{Path(exe).stem} {size[1]}p{fps}", began)
-
-            print("동시에 두 앱", flush=True)
-            pair = [Capture(captures[i % len(captures)], (1920, 1080), 30, 5, tmp) for i in (0, 1)]
-            for i, c in enumerate(pair):
-                normal(c, f"앱 {i + 1}", began)
-
-            phone = reconnect(captures[0], phone, video, port, tmp)
+            if minutes:
+                long_run(Capture(captures[0], (1920, 1080), 30, minutes * 60, tmp), camera.pid, began)
+            else:
+                for exe in captures:
+                    for size, fps in [((1920, 1080), 30), ((1280, 720), 30), ((640, 360), 30), ((1920, 1080), 60)]:
+                        normal(Capture(exe, size, fps, 5, tmp), f"{Path(exe).stem} {size[1]}p{fps}", began)
+                pair = [Capture(captures[i % len(captures)], (1920, 1080), 30, 5, tmp, "shared") for i in (0, 1)]
+                for i, c in enumerate(pair):
+                    normal(c, f"두 앱 동시에, {i + 1}번", began)
+                phone = reconnect(captures[0], phone, video, port, tmp)
         finally:
             camera.kill()
             phone.p.kill()
-        print("PC 도구 출력:", *(l for l in camera.lines if "S-1-" not in l), sep="\n  ", flush=True)
+        print("PC 도구 출력:", *camera.lines, sep="\n  ", flush=True)
         time.sleep(2)
         after = Process([captures[0], "1920", "1080", "30", "1", tmp / "after.txt"])
         after.finish(20)
         check("끄면 목록에서 사라짐", any("Clampcam이 없음" in l for l in after.lines), " / ".join(after.lines))
     sys.exit(failed)
+
+
+def long_run(capture: Capture, pid: int, began: float) -> None:
+    capture.process.wait_for("첫 프레임까지")
+    pids = {"clampcam.exe": pid, "카메라 서비스": service_pid()}
+    start, before = time.monotonic(), {k: cpu_seconds(p) for k, p in pids.items()}
+    time.sleep(capture.seconds - 10)
+    span = time.monotonic() - start
+    for name, p in pids.items():
+        print(f"      {name} CPU: 코어 하나의 {(cpu_seconds(p) - before[name]) / span * 100:.1f}%", flush=True)
+    normal(capture, f"{capture.seconds // 60}분 연속", began)
 
 
 def normal(capture: Capture, name: str, began: float) -> None:
@@ -186,9 +247,10 @@ def normal(capture: Capture, name: str, began: float) -> None:
     worst = max(abs(a - b) for f in frames for a, b in zip(f[2], [x for c in COLOURS for x in c]))
     check(f"{name} 화면 내용", len(good) == len(frames), f"{len(good)}/{len(frames)}, 색 오차 최대 {worst}")
     check(f"{name} 속도", abs((len(frames) - 1) / span - capture.fps) < 1.5, f"{(len(frames) - 1) / span:.1f}fps")
-    check(f"{name} 폰 프레임", abs(phone_fps - FPS) < 1 and skipped <= 3, f"{phone_fps:.1f}fps, 빠짐 {skipped}")
+    check(f"{name} 폰 프레임", abs(phone_fps - FPS) < 1 and skipped <= max(3, len(frames) // 1000), f"{phone_fps:.1f}fps, 빠짐 {skipped}")
     check(f"{name} 순서", all(s < 5 for s in steps), f"최대 {max(steps)}칸")
-    print(f"      지연 p50 {late[len(late) // 2]:.0f}ms, p95 {late[len(late) * 95 // 100]:.0f}ms, 가장 긴 간격 {gap * 1000:.0f}ms")
+    p50, p95 = late[len(late) // 2], late[len(late) * 95 // 100]
+    check(f"{name} 지연", p95 < 100, f"p50 {p50:.0f}ms, p95 {p95:.0f}ms, 가장 긴 간격 {gap * 1000:.0f}ms")
 
 
 def reconnect(exe: str, phone: Process, video: Path, port: str, tmp: Path) -> Process:

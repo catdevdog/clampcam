@@ -19,37 +19,53 @@ pub struct Pace {
     interval: i64,
     /// 다음 프레임을 줄 시각.
     due: i64,
+    /// 마지막으로 프레임을 준 시각.
+    sent: i64,
     /// 마지막으로 준 프레임 번호와, 그 프레임을 처음 본 시각.
     seen: (u32, i64),
+    /// 폰이 프레임을 보내는 평균 간격.
+    phone: i64,
     waited: bool,
 }
 
 impl Pace {
     pub fn new(fps: u32, now: i64) -> Pace {
-        Pace { interval: 1_000_000 / i64::from(fps.max(1)), due: now, seen: (0, now), waited: false }
+        let interval = 1_000_000 / i64::from(fps.max(1));
+        Pace { interval, due: now, sent: now - interval, seen: (0, now), phone: interval, waited: false }
     }
 
     /// 앱이 프레임을 요청한 동안 반복해서 부름. `latest`는 최신 프레임 번호, `still`은 그 화면을 계속 보여 줄지 여부.
     pub fn next(&mut self, now: i64, latest: u32, still: bool) -> Next {
-        let open = self.due - self.interval / 4;
+        // 폰이 더 빠르면 정한 시각에 골라서 주고, 아니면 도착하는 대로 줌.
+        let thin_out = self.phone * 4 < self.interval * 3;
+        let open = if thin_out { self.due - self.interval / 4 } else { self.sent + self.interval / 2 };
         if now < open {
             // 이 시간 안에 온 프레임은 기다려서 받은 것이 아님.
             self.waited = false;
             return Next::Wait(open);
         }
         if latest != self.seen.0 {
+            let gap = (now - self.seen.1) / i64::from(latest.wrapping_sub(self.seen.0).clamp(1, 1000));
+            if gap < 500_000 {
+                self.phone += (gap - self.phone) / 8;
+            }
             // 기다리다 받았으면 폰의 박자에 맞춤.
-            self.due = if self.waited { now } else { self.due.max(now - self.interval) } + self.interval;
+            self.due = if thin_out && !self.waited { self.due.max(now - self.interval) } else { now } + self.interval;
             self.seen = (latest, now);
+            self.sent = now;
             self.waited = false;
             return Next::Frame;
         }
-        let close = self.due + self.interval / 2;
+        // 곧 올 것 같을 때만 조금 더 기다림. 아니면 직전 화면을 제때 한 번 더 줌.
+        let expected = self.seen.1 + self.phone;
+        let soon = expected < self.due + self.interval / 2 && self.due < expected + self.phone;
+        let close = self.due + if soon { self.interval / 2 } else { 0 };
         if now < close {
             self.waited = true;
             return Next::Wait(close);
         }
         self.due = now + self.interval;
+        self.sent = now;
         self.waited = false;
         if latest == 0 || (!still && now - self.seen.1 > LOST_AFTER_US) {
             Next::Blank
@@ -99,17 +115,36 @@ mod tests {
 
     #[test]
     fn a_faster_phone_is_thinned_out_evenly() {
-        let f = run(60, 30, 10, 0);
-        assert!((298..=302).contains(&f.len()), "{}", f.len());
+        // 폰의 속도를 알아내는 처음 0.5초는 뺌.
+        let f: Vec<_> = run(60, 30, 10, 0).into_iter().filter(|f| f.0 > 500_000).collect();
+        assert!((284..=286).contains(&f.len()), "{}", f.len());
         assert_eq!(unique(&f), f.len());
-        assert!(f.windows(2).skip(2).all(|w| (20_000..46_000).contains(&(w[1].0 - w[0].0))));
+        assert!(f.windows(2).all(|w| (30_000..37_000).contains(&(w[1].0 - w[0].0))));
     }
 
     #[test]
     fn a_slower_phone_is_filled_with_repeats() {
-        let f = run(15, 30, 10, 0);
-        assert!(f.len() >= 220, "{}", f.len());
-        assert!(unique(&f) >= 148);
+        for (phone, app) in [(15, 30), (30, 60)] {
+            for jitter in [0, 4_000] {
+                let f = run(phone, app, 10, jitter);
+                let expected = app as usize * 10;
+                assert!(f.len().abs_diff(expected) <= expected / 25, "{phone}→{app}: {}", f.len());
+                assert!(unique(&f) >= phone as usize * 10 - 3);
+            }
+        }
+    }
+
+    /// 폰이 보낸 뒤 앱이 받기까지 기다리게 하는 시간.
+    #[test]
+    fn frames_are_not_held_back() {
+        for (phone, app) in [(30, 30), (30, 60), (15, 30), (24, 30)] {
+            let f = run(phone, app, 10, 0);
+            let arrival = |n: u32| i64::from(n - 1) * 1_000_000 / phone + 5_000;
+            let mut fresh = f.clone();
+            fresh.dedup_by_key(|f| f.1);
+            let late = fresh.iter().skip(30).map(|&(t, n)| t - arrival(n)).max().unwrap();
+            assert!(late < 2_000, "{phone}→{app}: {late}us");
+        }
     }
 
     #[test]
@@ -130,7 +165,7 @@ mod tests {
     #[test]
     fn no_frame_yet_is_blank() {
         let mut p = Pace::new(30, 0);
-        assert!(matches!(p.next(0, 0, false), Next::Wait(_)));
-        assert_eq!(p.next(20_000, 0, false), Next::Blank);
+        assert!(!matches!(p.next(0, 0, false), Next::Frame));
+        assert_eq!(p.next(60_000, 0, false), Next::Blank);
     }
 }

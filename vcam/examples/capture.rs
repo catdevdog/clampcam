@@ -1,6 +1,8 @@
 //! 다른 앱처럼 Windows 카메라 목록에서 Clampcam을 찾아 프레임을 읽음. 시험에 씀.
 //!
-//! 사용: capture <가로> <세로> <fps> <초> <결과 파일>
+//! 사용: capture <가로> <세로> <fps> <초> <결과 파일> [shared]
+//!
+//! `shared`를 붙이면 다른 앱과 함께 쓰는 방식으로 엶.
 //!
 //! 표준 출력에 앱에 보이는 카메라와 형식을, 결과 파일에 프레임마다 받은 시각과 화면 값을 씀.
 
@@ -34,7 +36,7 @@ mod imp {
             MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
             println!("비트 수: {}", usize::BITS);
             println!("DirectShow 목록: {}", direct_show()?.join(", "));
-            let reader = open(width, height, fps)?;
+            let reader = open(width, height, fps, args.get(5).is_some())?;
             let mut first = None;
             let began = Instant::now();
             while first.is_none_or(|f: Instant| f.elapsed() < Duration::from_secs(seconds.into())) {
@@ -77,7 +79,7 @@ mod imp {
         values.join(" ")
     }
 
-    unsafe fn open(width: u32, height: u32, fps: u32) -> Result<IMFSourceReader> {
+    unsafe fn open(width: u32, height: u32, fps: u32, shared: bool) -> Result<IMFSourceReader> {
         let mut a = None;
         MFCreateAttributes(&mut a, 1)?;
         let a = a.unwrap();
@@ -96,6 +98,11 @@ mod imp {
             println!("Clampcam이 없음");
             std::process::exit(1);
         };
+        if shared {
+            // windows 크레이트에 없음. 값은 mfidl.h에서 가져옴.
+            const SHARE_MODE: windows::core::GUID = windows::core::GUID::from_u128(0x44d1a9bc_2999_4238_ae43_0730ceb2ab1b);
+            device.SetUINT32(&SHARE_MODE, 1)?;
+        }
         let reader = MFCreateSourceReaderFromMediaSource(&device.ActivateObject::<IMFMediaSource>()?, None)?;
         let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
         let (mut seen, mut wanted) = (vec![], None);

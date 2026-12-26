@@ -81,8 +81,27 @@ impl Shared {
     }
 
     /// 새 프레임 신호를 기다림. 신호는 하나만 깨우므로, 부르는 쪽은 짧게 기다리고 다시 확인해야 함.
-    pub fn wait(&self, limit: Duration) {
-        unsafe { WaitForSingleObject(self.signal.0, limit.as_millis().max(1) as u32) };
+    pub fn wait(&self, timer: &Timer, limit: Duration) {
+        unsafe {
+            let due = -(limit.as_nanos() as i64 / 100).max(1);
+            if SetWaitableTimer(timer.0 .0, &due, 0, None, None, false).is_ok() {
+                WaitForMultipleObjects(&[self.signal.0, timer.0 .0], false, 100);
+            } else {
+                WaitForSingleObject(self.signal.0, 1);
+            }
+        }
+    }
+}
+
+/// 1ms보다 정밀한 타이머. 보통의 대기 함수는 15ms까지 늦어짐.
+pub struct Timer(Handle);
+
+unsafe impl Send for Timer {}
+
+impl Timer {
+    pub fn new() -> Result<Timer> {
+        let access = TIMER_ALL_ACCESS.0;
+        unsafe { CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, access) }.map(Handle).map(Timer)
     }
 }
 
