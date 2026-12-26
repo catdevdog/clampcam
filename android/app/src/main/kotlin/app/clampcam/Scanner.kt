@@ -32,10 +32,10 @@ class Scanner(context: Context, private val onRead: (String) -> Unit, private va
     /** 미리보기 크기. 센서 방향 기준이라 항상 가로가 김. */
     val size: Size = lens?.traits?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.let { map ->
         val shown = map.getOutputSizes(SurfaceHolder::class.java).orEmpty().toSet()
-        // 화면 속 코드를 읽을 만큼 크고, 늦지 않게 처리할 만큼 작은 4:3 크기.
+        // 화면 속 코드를 읽을 만큼 크고, 늦지 않게 처리할 만큼 작은 크기. 세로로 넓게 보이는 4:3을 우선 사용.
         map.getOutputSizes(ImageFormat.YUV_420_888).orEmpty()
-            .filter { it in shown && it.width * 3 == it.height * 4 && it.width <= 1600 }
-            .maxByOrNull { it.width }
+            .filter { it in shown && it.width <= 1600 }
+            .maxWithOrNull(compareBy({ it.width * 3 == it.height * 4 && it.width >= 1024 }, { it.width * it.height }))
     } ?: Size(640, 480)
 
     private val thread = HandlerThread("clampcam-scan").apply { start() }
@@ -46,6 +46,8 @@ class Scanner(context: Context, private val onRead: (String) -> Unit, private va
     private var camera: CameraDevice? = null
     private var reader: ImageReader? = null
     private var preview: Surface? = null
+    private var opening = false
+    private var closed = false
 
     /** 화면이 다시 만들어지면 다시 호출됨. null이면 돌아온 뒤에는 이전 화면을 쓰지 않음. */
     fun setPreview(surface: Surface?) {
@@ -53,27 +55,40 @@ class Scanner(context: Context, private val onRead: (String) -> Unit, private va
         handler.post {
             closeCamera()
             preview = surface
-            if (surface != null) guard(::open)
+            // 여는 중이면 열린 뒤에 지금 화면을 씀.
+            if (surface != null && !opening) guard(::open)
             done.countDown()
         }
         if (surface == null) done.await(1000, TimeUnit.MILLISECONDS)
     }
 
     fun close() {
-        handler.post(::closeCamera)
-        thread.quitSafely()
+        handler.post {
+            closed = true
+            preview = null
+            closeCamera()
+            // 여는 중에 스레드를 끝내면 나중에 열린 카메라를 닫을 수 없음.
+            if (!opening) thread.quitSafely()
+        }
+    }
+
+    private fun opened() {
+        opening = false
+        if (closed) thread.quitSafely()
     }
 
     // 스캔 버튼은 카메라 권한이 있을 때만 나옴. 그 사이에 권한이 사라지면 guard가 처리.
     @SuppressLint("MissingPermission")
     private fun open() {
         val id = lens?.cameraId ?: return onError()
+        opening = true
         manager.openCamera(
             id,
             object : CameraDevice.StateCallback() {
                 override fun onOpened(device: CameraDevice) {
+                    opened()
                     // 여는 동안 화면이 사라졌을 수 있음.
-                    if (preview == null || camera != null) return device.close()
+                    if (preview == null) return device.close()
                     camera = device
                     guard { capture(device) }
                 }
@@ -82,9 +97,10 @@ class Scanner(context: Context, private val onRead: (String) -> Unit, private va
                 override fun onError(device: CameraDevice, error: Int) = fail(device)
 
                 private fun fail(device: CameraDevice) {
+                    opened()
                     device.close()
                     if (camera === device) camera = null
-                    onError()
+                    if (!closed) onError()
                 }
             },
             handler,
@@ -106,7 +122,9 @@ class Scanner(context: Context, private val onRead: (String) -> Unit, private va
                 session.setRepeatingRequest(request.build(), null, handler)
             }
 
-            override fun onConfigureFailed(session: CameraCaptureSession) = onError()
+            override fun onConfigureFailed(session: CameraCaptureSession) {
+                if (camera === device) onError()
+            }
         }
         device.createCaptureSession(
             SessionConfiguration(
@@ -149,6 +167,7 @@ class Scanner(context: Context, private val onRead: (String) -> Unit, private va
 
     private fun fail(e: Exception) {
         Log.w(TAG, "QR 코드용 카메라를 쓸 수 없음", e)
+        opening = false
         closeCamera()
         onError()
     }

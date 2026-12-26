@@ -33,14 +33,7 @@ jobs:
         with: { name: fakephone, path: android/fakephone/build/install/fakephone }
       - run: choco install ffmpeg --no-progress -y
       - run: cargo build --locked --release -p clampcam-cli
-      - run: |
-          Get-NetConnectionProfile | Format-List Name,InterfaceAlias,NetworkCategory
-          Get-NetFirewallProfile | Format-Table Name,Enabled,DefaultInboundAction,AllowUnicastResponseToMulticast
-          Get-NetFirewallRule -DisplayName 'mDNS*' | Format-Table DisplayName,Enabled,Profile,Direction,Action
-          Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters | Format-List EnableMDNS,EnableMulticast
-          Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' -ErrorAction SilentlyContinue
-          Get-NetIPAddress -AddressFamily IPv4 | Format-Table InterfaceAlias,IPAddress
-      - run: python scripts/diag.py
+      - run: python scripts/wifi.py target/release/clampcam.exe
 
   device:
     needs: phone
@@ -59,11 +52,10 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends ffmpeg v4l2loopback-dkms v4l-utils linux-headers-$(uname -r) 2>&1 | tail -15
           find /lib/modules/$(uname -r) -name "videodev*" -o -name "v4l2loopback*"
-          apt-cache search --names-only "v4l2loopback|linux-modules.*$(uname -r)"
           sudo modprobe v4l2loopback video_nr=0 card_label=qr exclusive_caps=1
           sudo chmod 666 /dev/video0
           mkdir -p $RUNNER_TEMP/view
-          ffmpeg -v error -f lavfi -i color=gray:s=1280x960 -frames:v 1 $RUNNER_TEMP/view/view.png
+          ffmpeg -v error -f lavfi -i color=gray:s=1280x720 -frames:v 1 $RUNNER_TEMP/view/view.png
           nohup ffmpeg -v error -re -loop 1 -framerate 15 -i $RUNNER_TEMP/view/view.png -pix_fmt yuyv422 -f v4l2 /dev/video0 > $RUNNER_TEMP/webcam.log 2>&1 &
           sleep 3
           v4l2-ctl -d /dev/video0 --all | head -30
@@ -90,9 +82,8 @@ jobs:
       - run: python3 scripts/wifi_device.py target/release/clampcam $RUNNER_TEMP/view/view.png
       - if: always()
         run: |
-          adb exec-out screencap -p > screen.png || true
           grep -i camera $RUNNER_TEMP/emulator.log | tail -20
           cat $RUNNER_TEMP/webcam.log
       - if: always()
         uses: actions/upload-artifact@v7
-        with: { name: "screen-${{ matrix.api }}", path: screen.png, retention-days: 1 }
+        with: { name: "screen-${{ matrix.api }}", path: "${{ runner.temp }}/view/*.png", retention-days: 1 }

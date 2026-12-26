@@ -224,15 +224,19 @@ fn parse_size(s: &str) -> std::result::Result<(u32, u32), String> {
 fn unpair(name: Option<&str>) -> Result<()> {
     let store = Store::open()?;
     let phones = store.phones()?;
-    let Some(phone) = phones.iter().find(|p| Some(p.name.as_str()) == name) else {
+    // 앱을 다시 설치한 폰은 같은 이름으로 여러 번 등록될 수 있어, 이름이 같으면 모두 지움.
+    let chosen: Vec<_> = phones.iter().filter(|p| Some(p.name.as_str()) == name).collect();
+    if chosen.is_empty() {
         let names: Vec<_> = phones.iter().map(|p| p.name.as_str()).collect();
         return Err(match names.as_slice() {
             [] => "등록한 폰이 없습니다.".into(),
             _ => format!("등록을 해제할 폰의 이름을 적으세요: {}", names.join(", ")).into(),
         });
-    };
-    store.forget(phone.id)?;
-    eprintln!("{}의 등록을 해제했습니다.", phone.name);
+    }
+    for phone in chosen {
+        store.forget(phone.id)?;
+        eprintln!("{}의 등록을 해제했습니다.", phone.name);
+    }
     Ok(())
 }
 

@@ -74,7 +74,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "clampcam-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clampcam-core",
  "clampcam-vcam",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "clampcam-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mdns-sd",
  "rcgen",
@@ -98,7 +98,7 @@ dependencies = [
 
 [[package]]
 name = "clampcam-vcam"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows",
  "windows-core",

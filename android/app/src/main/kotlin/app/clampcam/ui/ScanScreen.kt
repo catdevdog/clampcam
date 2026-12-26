@@ -15,8 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -70,8 +70,9 @@ private fun Preview(scan: Scan, modifier: Modifier, actions: AppActions) {
     val description = stringResource(R.string.preview)
     val box = modifier.semantics { contentDescription = description }
     // 미리보기 도구와 화면 시험에는 카메라가 없음.
-    if (LocalInspectionMode.current) return Box(box.background(Dark.line), Alignment.Center) {}
-    AndroidExternalSurface(box, surfaceSize = IntSize(scan.size.width, scan.size.height)) {
+    if (LocalInspectionMode.current) return Box(box.background(Dark.line))
+    // Android 10은 자르지 않으면 카메라 자리를 비울 때 화면 전체를 지움.
+    AndroidExternalSurface(box.clipToBounds(), surfaceSize = IntSize(scan.size.width, scan.size.height)) {
         onSurface { surface, _, _ ->
             actions.scanPreview(surface)
             surface.onDestroyed { actions.scanPreview(null) }

@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from interop import decode
-from lens import APP, adb, open_app
+from lens import APP, Phone, adb, open_app
 from wifi import PC, Cable, Log, check, qr_image, swap
 import wifi
 
@@ -24,14 +24,20 @@ VIEW = Path(sys.argv[2])
 
 def show(pgm: bytes | None, folder: Path) -> None:
     """카메라가 보는 그림을 바꿈."""
-    source = ["-f", "lavfi", "-i", "color=gray:s=1280x960"]
+    source = ["-f", "lavfi", "-i", "color=gray:s=1280x720"]
     if pgm:
         (folder / "qr.pgm").write_bytes(pgm)
         source = ["-i", str(folder / "qr.pgm")]
     new = VIEW.with_name("new.png")
-    fit = "scale=-1:640,pad=1280:960:(ow-iw)/2:(oh-ih)/2:gray"
+    fit = "scale=-1:560,pad=1280:720:(ow-iw)/2:(oh-ih)/2:gray,format=rgb24"
     subprocess.run(["ffmpeg", "-v", "error", "-y", *source, "-vf", fit, "-frames:v", "1", new], check=True)
     new.replace(VIEW)
+
+
+def picture(name: str) -> None:
+    """폰 화면을 저장."""
+    with VIEW.with_name(f"{name}.png").open("wb") as f:
+        subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=f)
 
 
 def screen() -> str:
@@ -62,6 +68,9 @@ def main() -> None:
         cable = Cable(folder, int(adb("forward", "tcp:0", "localabstract:clampcam")))
         # 에뮬레이터의 네트워크는 밖에서 접속할 수 없어, adb로 폰의 네트워크 포트에 이어 줌.
         network = int(adb("forward", "tcp:0", "tcp:28470"))
+        phone = Phone(cable.phone_port)
+        print("렌즈:", phone.hello["lenses"], flush=True)
+        phone.socket.close()
         env = {**os.environ, "CLAMPCAM_HOME": str(folder / "pc"), "CLAMPCAM_ADB": str(cable.adb)}
         try:
             pair = subprocess.Popen(
@@ -72,6 +81,7 @@ def main() -> None:
             log.wait("QR 코드 스캔")
             tap("Scan QR code")
             time.sleep(3)
+            picture("scan")
             began = time.perf_counter()
             show(qr_image(os.read(pair.stdout.fileno(), 65536).decode()), folder)
             _, _, done = log.wait("등록했습니다", limit=60)
@@ -81,16 +91,20 @@ def main() -> None:
             check("네트워크에 알림", "_clampcam._tcp" in services, re.findall(r"clampcam-\w+", services)[-1:])
 
             out = folder / "out.h264"
-            got = subprocess.run(
-                [PC, "receive", "--wifi", "--seconds", "8", "--out", out], env=env, capture_output=True, encoding="utf-8"
+            got = subprocess.Popen(
+                [PC, "receive", "--wifi", "--seconds", "8", "--out", out], env=env, stderr=subprocess.PIPE, encoding="utf-8"
             )
+            time.sleep(5)
+            picture("live")
+            said = got.communicate()[1]
             frames, errors = decode(out)
-            check("Wi-Fi 수신", "Wi-Fi로 연결됨" in got.stderr and frames > 20, f"{frames}프레임")
+            check("Wi-Fi 수신", "Wi-Fi로 연결됨" in said and frames > 20, f"{frames}프레임")
             check("Wi-Fi 화면 깨짐", not errors, errors.strip()[:200] or "없음")
 
             swap(cable, env, folder)
 
             time.sleep(4)
+            picture("paired")
             tap("Remove")
             time.sleep(1)
             gone = subprocess.run([PC, "receive", "--wifi"], env=env, capture_output=True, encoding="utf-8", timeout=30)
@@ -98,6 +112,7 @@ def main() -> None:
             crash = adb("logcat", "-b", "crash", "-d")
             check("앱 종료", not crash, crash[:3000] or "없음")
         except SystemExit:
+            picture("failed")
             print(adb("logcat", "-d", "-s", "Clampcam", "AndroidRuntime", "NsdService", "MdnsAdvertiser")[-6000:])
             raise
     sys.exit(wifi.failed)

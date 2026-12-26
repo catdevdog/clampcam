@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -142,7 +143,8 @@ private fun Preview(actions: AppActions) {
     val box = Modifier.aspectRatio(16f / 9f).semantics { contentDescription = description }
     // 미리보기 도구와 화면 시험에는 카메라가 없음.
     if (LocalInspectionMode.current) return Box(box.background(Dark.line))
-    AndroidExternalSurface(box) {
+    // Android 10은 자르지 않으면 카메라 자리를 비울 때 화면 전체를 지움.
+    AndroidExternalSurface(box.clipToBounds()) {
         onSurface { surface, width, height ->
             actions.preview(surface, Size(width, height))
             surface.onChanged { w, h -> actions.preview(surface, Size(w, h)) }

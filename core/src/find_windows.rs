@@ -61,7 +61,6 @@ impl Finder {
 fn browse() {
     let request = DNS_SERVICE_BROWSE_REQUEST {
         Version: DNS_QUERY_REQUEST_VERSION1.0,
-        InterfaceIndex: std::env::var("CLAMPCAM_IF").ok().and_then(|s| s.parse().ok()).unwrap_or(0),
         QueryName: w!("_clampcam._tcp.local"),
         Anonymous: DNS_SERVICE_BROWSE_REQUEST_0 { pBrowseCallback: Some(found) },
         ..Default::default()
@@ -78,27 +77,84 @@ fn browse() {
     }
 }
 
-unsafe extern "system" fn found(status: u32, _: *const c_void, records: *const DNS_RECORDW) {
-    let mut names = Vec::new();
-    if std::env::var_os("CLAMPCAM_TRACE").is_some() {
-        eprintln!("TRACE browse {status} {}", records.is_null());
-    }
-    let mut next = records;
-    while let Some(record) = next.as_ref() {
-        if std::env::var_os("CLAMPCAM_TRACE").is_some() {
-            eprintln!("  TRACE type {} ttl {} name {:?}", record.wType, record.dwTtl, record.pName.0);
+/// 응답 하나에 담긴 값.
+#[derive(Default)]
+struct Answer {
+    /// 폰의 이름과, 사라졌다고 알리는 응답인지.
+    names: Vec<(String, bool)>,
+    /// 이름별 호스트와 포트.
+    hosts: HashMap<String, (String, u16)>,
+    texts: HashMap<String, Vec<String>>,
+    addrs: Vec<(String, IpAddr)>,
+}
+
+impl Answer {
+    /// # Safety
+    /// `next`는 null이거나 OS가 만든 목록이어야 함.
+    unsafe fn read(mut next: *const DNS_RECORDW) -> Answer {
+        let mut answer = Answer::default();
+        // 이름은 대소문자를 구분하지 않음.
+        let text = |p: PWSTR| if p.is_null() { None } else { p.to_string().ok() };
+        while let Some(record) = next.as_ref() {
+            next = record.pNext;
+            let Some(owner) = text(record.pName).map(|n| n.to_lowercase()) else { continue };
+            let data = &record.Data;
+            match record.wType {
+                t if t == DNS_TYPE_PTR.0 => {
+                    answer.names.extend(text(data.PTR.pNameHost).map(|name| (name, record.dwTtl == 0)))
+                }
+                t if t == DNS_TYPE_SRV.0 => {
+                    if let Some(host) = text(data.SRV.pNameTarget) {
+                        answer.hosts.insert(owner, (host.to_lowercase(), data.SRV.wPort));
+                    }
+                }
+                t if t == DNS_TYPE_TEXT.0 => {
+                    let first = (&raw const data.TXT.pStringArray).cast::<PWSTR>();
+                    let lines = (0..data.TXT.dwStringCount as usize).filter_map(|i| text(first.add(i).read_unaligned()));
+                    answer.texts.insert(owner, lines.collect());
+                }
+                t if t == DNS_TYPE_A.0 => {
+                    answer.addrs.push((owner, Ipv4Addr::from(data.A.IpAddress.to_ne_bytes()).into()))
+                }
+                t if t == DNS_TYPE_AAAA.0 => {
+                    answer.addrs.push((owner, Ipv6Addr::from(data.AAAA.Ip6Address.IP6Byte).into()))
+                }
+                _ => {}
+            }
         }
-        if record.wType == DNS_TYPE_PTR.0 {
-            names.extend(record.Data.PTR.pNameHost.to_string().ok());
-        }
-        next = record.pNext;
+        answer
     }
+
+    /// 접속할 수 있을 만큼 값이 모두 있으면 폰.
+    fn phone(&self, name: &str) -> Option<Found> {
+        let name = name.to_lowercase();
+        let (host, port) = self.hosts.get(&name)?;
+        let lines = self.texts.get(&name)?;
+        let property = |key: &str| {
+            lines.iter().find_map(|l| l.split_once('=').filter(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.to_owned()))
+        };
+        let addrs = self.addrs.iter().filter(|(owner, _)| owner == host).map(|(_, a)| *a);
+        Some(Found::new(property, addrs, *port)).filter(|f| !f.addrs.is_empty())
+    }
+}
+
+unsafe extern "system" fn found(_: u32, _: *const c_void, records: *const DNS_RECORDW) {
+    let answer = Answer::read(records);
     if !records.is_null() {
         DnsFree(Some(records.cast()), DnsFreeRecordList);
     }
-    names.into_iter().for_each(look_up);
+    for (name, gone) in &answer.names {
+        if *gone {
+            shared().phones.lock().unwrap().remove(name);
+        } else if let Some(phone) = answer.phone(name) {
+            shared().phones.lock().unwrap().insert(name.clone(), phone);
+        } else {
+            look_up(name.clone());
+        }
+    }
 }
 
+/// 폰이 주소를 함께 알리지 않았을 때만 따로 물음. Windows Server 2025에서는 답이 오지 않은 적이 있음.
 fn look_up(key: String) {
     let lookup = *shared().lookups.lock().unwrap().entry(key.clone()).or_insert_with(|| {
         let name = key.encode_utf16().chain([0]).collect();
@@ -115,20 +171,13 @@ fn look_up(key: String) {
         pQueryContext: (lookup as *const Lookup).cast_mut().cast(),
     };
     // SAFETY: lookup은 해제하지 않으므로 이름, 취소 자리, 문맥이 모두 계속 유효함.
-    let r = unsafe { DnsServiceResolve(&request, &mut lookup.cancel.lock().unwrap().0) };
-    if std::env::var_os("CLAMPCAM_TRACE").is_some() {
-        eprintln!("  TRACE resolve start {r} {}", lookup.key);
-    }
-    if r != DNS_REQUEST_PENDING {
+    if unsafe { DnsServiceResolve(&request, &mut lookup.cancel.lock().unwrap().0) } != DNS_REQUEST_PENDING {
         lookup.busy.store(false, Ordering::Release);
     }
 }
 
-unsafe extern "system" fn resolved(status: u32, context: *const c_void, instance: *const DNS_SERVICE_INSTANCE) {
+unsafe extern "system" fn resolved(_: u32, context: *const c_void, instance: *const DNS_SERVICE_INSTANCE) {
     let lookup = &*context.cast::<Lookup>();
-    if std::env::var_os("CLAMPCAM_TRACE").is_some() {
-        eprintln!("TRACE resolve {status} {} {}", lookup.key, instance.is_null());
-    }
     if let Some(i) = instance.as_ref() {
         let property = |key: &str| {
             (0..i.dwPropertyCount as usize)
