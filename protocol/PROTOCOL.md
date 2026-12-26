@@ -33,7 +33,7 @@
 |---|---|---|---|
 | 1 | HELLO | 양방향 | JSON |
 | 2 | CONTROL | 양방향 | JSON. `t` 필드로 구분 |
-| 3 | VIDEO_CONFIG | 폰 → PC | SPS, PPS (Annex B) |
+| 3 | VIDEO_CONFIG | 폰 → PC | SPS, PPS (Annex B). 색은 BT.709, 16~235 범위 |
 | 4 | VIDEO | 폰 → PC | 촬영 시각 u64(µs) + 액세스 유닛 1개 (Annex B). 플래그 비트 0 = 키프레임 |
 | 5 | PING | PC → 폰 | PC 시각 u64(µs) |
 | 6 | PONG | 폰 → PC | 받은 PC 시각 u64 + 폰 시각 u64(µs) |

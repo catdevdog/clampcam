@@ -1,18 +1,31 @@
+#[cfg(windows)]
+mod camera;
+#[cfg(not(windows))]
+mod camera {
+    pub fn run(_: &str, _: &super::Options) -> super::Result<()> {
+        Err("가상 카메라는 Windows 11에서만 쓸 수 있습니다.".into())
+    }
+}
+
 use std::error::Error;
+use std::fmt;
 use std::fs::File;
 use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::process::{self, Child, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-use clampcam_core::adb::{Adb, DeviceState, Problem};
+use clampcam_core::adb::{Adb, DeviceState, Forward, Problem};
 use clampcam_core::message::{Command, Start};
 use clampcam_core::session::{CloseReason, ConnectError, Session, SessionEvent};
 
 const HELP: &str = "\
-Clampcam 연결 확인용 도구
+Clampcam: Android 폰을 PC 카메라로 사용
 
 사용법:
+  clampcam install          카메라를 Windows에 등록 (한 번만, 관리자 권한 필요)
+  clampcam camera [옵션]    폰을 카메라로 사용. Zoom, OBS 등에서 Clampcam 선택
+  clampcam uninstall        등록 해제
   clampcam devices          연결된 폰 목록
   clampcam view [옵션]      ffplay 창으로 보기
   clampcam receive [옵션]   수신 상태만 표시하거나 저장
@@ -20,13 +33,25 @@ Clampcam 연결 확인용 도구
 옵션:
   --serial <번호>     사용할 폰 (여러 대일 때)
   --addr <주소:포트>  adb 없이 직접 접속 (테스트용)
-  --lens <이름>       기본값: 첫 번째 렌즈
+  --lens <번호>       기본값: 첫 번째 렌즈
   --size <가로x세로>  기본값: 1920x1080
   --fps <숫자>        기본값: 30
   --bitrate <Mbps>    기본값: 8
   --out <파일|->      receive 전용. 받은 H.264를 저장하거나 표준 출력으로 내보냄
   --seconds <숫자>    지정한 시간이 지나면 종료
 ";
+
+/// 다시 연결해도 나아지지 않는 문제.
+#[derive(Debug)]
+struct Fatal(String);
+
+impl fmt::Display for Fatal {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Error for Fatal {}
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -39,7 +64,33 @@ struct Options {
     mbps: f32,
     out: Option<String>,
     seconds: Option<u64>,
-    view: bool,
+}
+
+impl Options {
+    /// 지금부터 세어 끝낼 시각.
+    fn deadline(&self) -> Option<Instant> {
+        self.seconds.map(|s| Instant::now() + Duration::from_secs(s))
+    }
+}
+
+fn passed(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|t| Instant::now() >= t)
+}
+
+enum Event<'a> {
+    /// H.264.
+    Data(&'a [u8]),
+    /// 1초마다.
+    Tick(&'a Session),
+}
+
+/// 송출이 정상으로 끝난 까닭.
+enum End {
+    /// 정한 시간이 지났거나, 받는 쪽이 그만둠.
+    Done,
+    Phone,
+    /// 사용자가 폰에서 송출을 중지함.
+    Stopped,
 }
 
 /// 영상을 보여 주는 ffplay. 끝나면 창도 닫음.
@@ -97,7 +148,6 @@ fn run() -> Result<()> {
         mbps: 8.0,
         out: None,
         seconds: None,
-        view: false,
     };
     while let Some(arg) = args.next()? {
         match arg {
@@ -123,8 +173,9 @@ fn run() -> Result<()> {
     }
     match command.as_deref() {
         Some("devices") => devices(),
-        Some("receive") => receive(&o),
-        Some("view") => receive(&Options { view: true, out: None, ..o }),
+        Some("receive") => receive(&o, false),
+        Some("view") => receive(&o, true),
+        Some(c @ ("install" | "camera" | "uninstall")) => camera::run(c, &o),
         Some(other) => Err(format!("모르는 명령입니다: {other}\n\n{HELP}").into()),
         None => {
             print!("{HELP}");
@@ -157,22 +208,62 @@ fn devices() -> Result<()> {
     Ok(())
 }
 
-fn receive(o: &Options) -> Result<()> {
-    if let Some(addr) = o.addr {
-        return stream(&connect(addr)?, o);
-    }
-    let adb = Adb::find()?;
-    let device = adb.choose(o.serial.as_deref())?;
-    let forward = adb.forward(&device.serial)?;
-    let session = match connect(forward.addr()) {
-        Err(ConnectError::AppNotOpen) => {
-            eprintln!("{}에서 Clampcam을 여는 중", device.label());
-            adb.open_app(&device.serial)?;
-            retry(forward.addr(), Duration::from_secs(8))?
-        }
-        other => other?,
+fn receive(o: &Options, view: bool) -> Result<()> {
+    let link = open(o, true)?;
+    let mut player = view.then(|| Player::open(o.fps, &link.session.phone.name)).transpose()?;
+    let mut out: Option<Box<dyn Write + '_>> = match (&mut player, o.out.as_deref()) {
+        (Some(p), _) => p.0.stdin.take().map(|s| Box::new(s) as _),
+        (None, Some("-")) => Some(Box::new(io::stdout().lock())),
+        (None, Some(path)) => Some(Box::new(File::create(path)?)),
+        (None, None) => None,
     };
-    stream(&session, o)
+    let end = stream(&link.session, o, o.deadline(), |event| {
+        match (event, &mut out) {
+            (Event::Data(data), Some(out)) => match out.write_all(data).and_then(|()| out.flush()) {
+                // 재생 창을 닫은 경우.
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(false),
+                other => other?,
+            },
+            (Event::Data(_), None) => {}
+            (Event::Tick(session), _) => print_summary(session),
+        }
+        Ok(true)
+    })?;
+    match end {
+        End::Done => {}
+        End::Phone => eprintln!("폰이 연결을 닫았습니다."),
+        End::Stopped => eprintln!("폰에서 송출을 중지했습니다."),
+    }
+    Ok(())
+}
+
+struct Link {
+    session: Session,
+    /// 연결하는 동안 유지해야 함.
+    _forward: Option<Forward>,
+}
+
+/// `open_app`이면 폰에서 앱이 닫혀 있을 때 직접 엶.
+fn open(o: &Options, open_app: bool) -> Result<Link> {
+    let (session, forward) = match o.addr {
+        Some(addr) => (connect(addr)?, None),
+        None => {
+            let adb = Adb::find()?;
+            let device = adb.choose(o.serial.as_deref())?;
+            let forward = adb.forward(&device.serial)?;
+            let session = match connect(forward.addr()) {
+                Err(ConnectError::AppNotOpen) if open_app => {
+                    eprintln!("{}에서 Clampcam을 여는 중", device.label());
+                    adb.open_app(&device.serial)?;
+                    retry(forward.addr(), Duration::from_secs(8))?
+                }
+                other => other?,
+            };
+            (session, Some(forward))
+        }
+    };
+    eprintln!("{}에 연결됨 (앱 {})", session.phone.name, session.phone.app);
+    Ok(Link { session, _forward: forward })
 }
 
 fn connect(addr: SocketAddr) -> std::result::Result<Session, ConnectError> {
@@ -200,24 +291,22 @@ fn pc_name() -> String {
         .unwrap_or_else(|| "PC".into())
 }
 
-fn stream(session: &Session, o: &Options) -> Result<()> {
-    let phone = &session.phone;
-    eprintln!("{}에 연결됨 (앱 {})", phone.name, phone.app);
+/// 송출을 시작하고 받은 것을 `sink`에 넘김. `sink`가 `false`를 돌려주면 끝냄.
+fn stream(
+    session: &Session,
+    o: &Options,
+    deadline: Option<Instant>,
+    mut sink: impl FnMut(Event) -> Result<bool>,
+) -> Result<End> {
+    let lenses = &session.phone.lenses;
     let lens = match &o.lens {
-        Some(id) => phone.lenses.iter().find(|l| &l.id == id),
-        None => phone.lenses.first(),
+        Some(id) => lenses.iter().find(|l| &l.id == id),
+        None => lenses.first(),
     }
     .ok_or_else(|| {
-        let ids: Vec<_> = phone.lenses.iter().map(|l| l.id.as_str()).collect();
-        format!("사용할 수 있는 렌즈: {}", ids.join(", "))
+        let ids: Vec<_> = lenses.iter().map(|l| l.id.as_str()).collect();
+        Fatal(format!("사용할 수 있는 렌즈: {}", ids.join(", ")))
     })?;
-
-    let mut player = o.view.then(|| Player::open(o.fps, &phone.name)).transpose()?;
-    let mut out: Option<Box<dyn Write + '_>> = match o.out.as_deref() {
-        Some("-") => Some(Box::new(io::stdout().lock())),
-        Some(path) => Some(Box::new(File::create(path)?)),
-        None => player.as_mut().and_then(|p| p.0.stdin.take()).map(|s| Box::new(s) as _),
-    };
     session.send(&Command::Start(Start {
         lens: lens.id.clone(),
         width: o.size.0,
@@ -226,63 +315,59 @@ fn stream(session: &Session, o: &Options) -> Result<()> {
         bitrate: (o.mbps * 1e6) as u32,
     }))?;
 
-    let started = Instant::now();
-    let mut report = Instant::now();
+    let mut tick = Instant::now();
     loop {
-        if o.seconds.is_some_and(|s| started.elapsed() >= Duration::from_secs(s)) {
+        if passed(deadline) {
             session.send(&Command::Stop)?;
-            return Ok(());
+            return Ok(End::Done);
         }
-        let data = match session.next(Duration::from_millis(200)) {
-            Some(SessionEvent::Video(v)) => Some(v.data),
-            Some(SessionEvent::VideoConfig(c)) => Some(c),
-            Some(SessionEvent::State(s)) => {
-                match (s.streaming, s.reason) {
-                    (true, _) => eprintln!("송출 중: {}×{}, {}fps", s.width, s.height, s.fps),
-                    (false, Some(r)) => return Err(stop_reason(&r).into()),
-                    (false, None) => {}
+        let go_on = match session.next(Duration::from_millis(200)) {
+            Some(SessionEvent::Video(v)) => sink(Event::Data(&v.data))?,
+            Some(SessionEvent::VideoConfig(c)) => sink(Event::Data(&c))?,
+            Some(SessionEvent::State(s)) => match (s.streaming, s.reason) {
+                (true, _) => {
+                    eprintln!("송출 중: {}×{}, {}fps", s.width, s.height, s.fps);
+                    true
                 }
-                None
-            }
-            Some(SessionEvent::Closed(CloseReason::Local | CloseReason::Phone)) => {
-                eprintln!("폰이 연결을 닫았습니다.");
-                return Ok(());
-            }
+                (false, Some(r)) if r == "stopped_on_phone" => return Ok(End::Stopped),
+                (false, Some(r)) => return Err(stop_reason(&r).into()),
+                (false, None) => true,
+            },
+            Some(SessionEvent::Closed(CloseReason::Local | CloseReason::Phone)) => return Ok(End::Phone),
             Some(SessionEvent::Closed(CloseReason::Lost(why))) => {
                 return Err(format!("연결이 끊겼습니다: {why}").into())
             }
             Some(SessionEvent::Closed(CloseReason::PhoneError(e))) => return Err(e.message.into()),
-            None => None,
+            None => true,
         };
-        if let (Some(data), Some(out)) = (data, out.as_mut()) {
-            match out.write_all(&data).and_then(|()| out.flush()) {
-                // 재생 창을 닫은 경우.
-                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
-                other => other?,
-            }
+        if !go_on {
+            return Ok(End::Done);
         }
-        if report.elapsed() >= Duration::from_secs(1) {
-            report = Instant::now();
-            let s = session.summary();
-            let ms = |v: Option<f32>| v.map_or("-".into(), |v| format!("{v:.0}ms"));
-            eprintln!(
-                "{:>6}프레임  {:4.1}fps  {:4.1}Mbps  촬영→PC p50 {} p95 {}  왕복 {}",
-                s.frames,
-                s.fps,
-                s.mbps,
-                ms(s.latency_p50_ms),
-                ms(s.latency_p95_ms),
-                session.rtt_ms().map_or("-".into(), |v| format!("{v:.1}ms")),
-            );
+        if tick.elapsed() >= Duration::from_secs(1) {
+            tick = Instant::now();
+            sink(Event::Tick(session))?;
         }
     }
+}
+
+fn print_summary(session: &Session) {
+    let s = session.summary();
+    let ms = |v: Option<f32>| v.map_or("-".into(), |v| format!("{v:.0}ms"));
+    eprintln!(
+        "{:>6}프레임  {:4.1}fps  {:4.1}Mbps  촬영→PC p50 {} p95 {}  왕복 {}",
+        s.frames,
+        s.fps,
+        s.mbps,
+        ms(s.latency_p50_ms),
+        ms(s.latency_p95_ms),
+        session.rtt_ms().map_or("-".into(), |v| format!("{v:.1}ms")),
+    );
 }
 
 fn stop_reason(code: &str) -> String {
     match code {
         "camera_in_use" => "다른 앱이 폰 카메라를 사용 중입니다. 그 앱을 닫으세요.".into(),
         "permission" => "폰에서 카메라 권한을 허용하세요.".into(),
-        "stopped_on_phone" => "폰에서 송출을 중지했습니다.".into(),
         "camera_error" => "폰 카메라를 열 수 없습니다. 폰 앱을 다시 여세요.".into(),
         other => format!("송출이 중지되었습니다: {other}"),
     }

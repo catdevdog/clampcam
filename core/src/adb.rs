@@ -77,6 +77,7 @@ impl fmt::Display for Problem {
 
 impl std::error::Error for Problem {}
 
+#[derive(Clone)]
 pub struct Adb {
     path: PathBuf,
 }
@@ -138,14 +139,14 @@ impl Adb {
     }
 
     /// 폰의 소켓을 PC의 빈 포트에 연결.
-    pub fn forward(&self, serial: &str) -> Result<Forward<'_>, Problem> {
+    pub fn forward(&self, serial: &str) -> Result<Forward, Problem> {
         let target = format!("localabstract:{PHONE_SOCKET}");
         let out = self.run(&["-s", serial, "forward", "tcp:0", &target])?;
         let port = out
             .trim()
             .parse()
             .map_err(|_| Problem::AdbFailed(format!("포트 번호를 읽을 수 없음: {}", out.trim())))?;
-        Ok(Forward { adb: self, serial: serial.to_owned(), port })
+        Ok(Forward { adb: self.clone(), serial: serial.to_owned(), port })
     }
 
     /// 폰에서 Clampcam을 엶.
@@ -160,19 +161,19 @@ impl Adb {
 }
 
 /// 사라질 때 포트 연결을 정리.
-pub struct Forward<'a> {
-    adb: &'a Adb,
+pub struct Forward {
+    adb: Adb,
     serial: String,
     port: u16,
 }
 
-impl Forward<'_> {
+impl Forward {
     pub fn addr(&self) -> SocketAddr {
         (Ipv4Addr::LOCALHOST, self.port).into()
     }
 }
 
-impl Drop for Forward<'_> {
+impl Drop for Forward {
     fn drop(&mut self) {
         let _ = self.adb.run(&["-s", &self.serial, "forward", "--remove", &format!("tcp:{}", self.port)]);
     }
