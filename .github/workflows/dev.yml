@@ -58,8 +58,8 @@ jobs:
           sudo modprobe v4l2loopback video_nr=0 exclusive_caps=1
           sudo udevadm settle
           mkdir -p $RUNNER_TEMP/view
-          ffmpeg -v error -f lavfi -i color=gray:s=1280x720 -frames:v 1 $RUNNER_TEMP/view/view.png
-          nohup ffmpeg -v error -re -loop 1 -framerate 15 -i $RUNNER_TEMP/view/view.png -pix_fmt yuyv422 -f v4l2 /dev/video0 > $RUNNER_TEMP/webcam.log 2>&1 &
+          ffmpeg -v error -f lavfi -i color=gray:s=1280x720 -frames:v 1 -pix_fmt yuyv422 -f rawvideo $RUNNER_TEMP/view/view.yuv
+          (while cat $RUNNER_TEMP/view/view.yuv; do sleep 0.05; done | ffmpeg -v error -f rawvideo -pix_fmt yuyv422 -s 1280x720 -i - -f v4l2 /dev/video0) > $RUNNER_TEMP/webcam.log 2>&1 &
           sleep 3
           v4l2-ctl -d /dev/video0 --all | head -30
           cat $RUNNER_TEMP/webcam.log
@@ -82,7 +82,7 @@ jobs:
             { tail -20 "$LOG"; exit 1; }
           sleep 10
           adb install app-debug.apk
-      - run: python3 scripts/wifi_device.py target/release/clampcam $RUNNER_TEMP/view/view.png
+      - run: python3 scripts/wifi_device.py target/release/clampcam $RUNNER_TEMP/view/view.yuv
       - if: always()
         run: |
           grep -i camera $RUNNER_TEMP/emulator.log | tail -20

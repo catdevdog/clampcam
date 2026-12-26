@@ -7,6 +7,7 @@ import android.util.Size
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -171,6 +172,15 @@ class ScreensTest {
         )
         compose.onNodeWithText("취소").performClick()
         assertEquals(1, cancelled)
+    }
+
+    /** 카메라 화면이 길어도 안내와 버튼이 밀려나지 않아야 함. */
+    @Test
+    @Config(qualifiers = "ko-w360dp-h592dp-xhdpi")
+    fun scanOnAShortScreen() {
+        show("scan-short", Setup(camera = true), LinkState(), scan = Scan(Size(1280, 720)))
+        compose.onNodeWithText("PC 화면에 나온 코드를 비추세요.").assertIsDisplayed()
+        compose.onNodeWithText("취소").assertIsDisplayed()
     }
 
     @Test

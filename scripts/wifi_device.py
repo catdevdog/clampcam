@@ -2,8 +2,9 @@
 """폰이나 에뮬레이터의 앱을 QR 코드로 등록하고, Wi-Fi 연결과 케이블 전환을 확인.
 
 준비: 앱을 설치한 기기 하나를 adb로 연결, cargo build --release, ffmpeg.
-      기기의 후면 카메라가 [그림]을 보고 있어야 함 (에뮬레이터는 가상 웹캠을 씀).
-사용: scripts/wifi_device.py <PC 도구> <카메라가 보는 그림.png>
+      기기의 후면 카메라에 파일의 내용(1280x720 YUYV 한 장)이 보여야 함.
+      에뮬레이터는 가상 웹캠을 씀. 자동 빌드 설정 참고.
+사용: scripts/wifi_device.py <PC 도구> <카메라가 보는 화면.yuv>
 """
 
 import os
@@ -28,9 +29,9 @@ def show(pgm: bytes | None, folder: Path) -> None:
     if pgm:
         (folder / "qr.pgm").write_bytes(pgm)
         source = ["-i", str(folder / "qr.pgm")]
-    new = VIEW.with_name("new.png")
-    fit = "scale=-1:560,pad=1280:720:(ow-iw)/2:(oh-ih)/2:gray,format=rgb24"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *source, "-vf", fit, "-frames:v", "1", new], check=True)
+    new = VIEW.with_name("new.yuv")
+    fit = "scale=-1:560,pad=1280:720:(ow-iw)/2:(oh-ih)/2:gray,format=yuyv422"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *source, "-vf", fit, "-frames:v", "1", "-f", "rawvideo", new], check=True)
     new.replace(VIEW)
 
 

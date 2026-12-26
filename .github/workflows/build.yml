@@ -98,8 +98,8 @@ jobs:
           sudo modprobe v4l2loopback video_nr=0 exclusive_caps=1
           sudo udevadm settle
           mkdir view
-          ffmpeg -v error -f lavfi -i color=gray:s=1280x720 -frames:v 1 view/view.png
-          nohup ffmpeg -v error -re -loop 1 -framerate 15 -i view/view.png -pix_fmt yuyv422 -f v4l2 /dev/video0 > "$RUNNER_TEMP/webcam.log" 2>&1 &
+          ffmpeg -v error -f lavfi -i color=gray:s=1280x720 -frames:v 1 -pix_fmt yuyv422 -f rawvideo view/view.yuv
+          (while cat view/view.yuv; do sleep 0.05; done | ffmpeg -v error -f rawvideo -pix_fmt yuyv422 -s 1280x720 -i - -f v4l2 /dev/video0) > "$RUNNER_TEMP/webcam.log" 2>&1 &
           chmod +x clampcam
       - name: 에뮬레이터 켜기
         env:
@@ -119,7 +119,7 @@ jobs:
             { tail -20 "$LOG"; exit 1; }
           sleep 10
           adb install app-debug.apk
-      - run: python3 scripts/wifi_device.py ./clampcam view/view.png
+      - run: python3 scripts/wifi_device.py ./clampcam view/view.yuv
       - run: python3 scripts/lens.py 60
       - uses: actions/upload-artifact@v7
         if: always()
