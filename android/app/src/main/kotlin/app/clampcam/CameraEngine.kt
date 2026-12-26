@@ -28,6 +28,7 @@ import app.clampcam.link.Command
 import app.clampcam.link.Event
 import app.clampcam.link.StopReason
 import app.clampcam.link.VideoSink
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
@@ -136,20 +137,26 @@ class CameraEngine(private val context: Context) : Camera {
 
     private fun closeRun() {
         orientation.disable()
-        run?.close()
+        val old = run ?: return
         run = null
+        old.close()
     }
 
     /** 시작부터 정지까지. 늦게 도착한 콜백은 [active]로 걸러 냄. */
     private inner class Run(val info: LensInfo, val request: Command.Start, val sink: VideoSink) {
         var codec: MediaCodec? = null
         var pipe: GlPipe? = null
+        private var encoderInput: Surface? = null
         private var device: CameraDevice? = null
         private var session: CameraCaptureSession? = null
 
         private val size = info.closestSize(request.width, request.height)
         private val fps = minOf(request.fps, info.lens.maxFps)
         private val active get() = run === this
+
+        /** 출력을 읽는 중에 인코더를 멈추면 읽던 메모리가 사라짐. 둘이 겹치지 않게 함. */
+        private val outputLock = Any()
+        private var closed = false
 
         fun guard(block: () -> Unit) {
             try {
@@ -160,9 +167,9 @@ class CameraEngine(private val context: Context) : Camera {
                 val busy = e.reason == CameraAccessException.CAMERA_IN_USE ||
                     e.reason == CameraAccessException.MAX_CAMERAS_IN_USE
                 fail(if (busy) StopReason.CAMERA_IN_USE else StopReason.CAMERA_ERROR, e)
-            } catch (e: IllegalStateException) {
-                fail(StopReason.CAMERA_ERROR, e)
-            } catch (e: IllegalArgumentException) {
+            } catch (e: IOException) {
+                fail(StopReason.CAMERA_ERROR, e) // 인코더를 만들 수 없음.
+            } catch (e: RuntimeException) {
                 fail(StopReason.CAMERA_ERROR, e)
             }
         }
@@ -181,8 +188,10 @@ class CameraEngine(private val context: Context) : Camera {
             encoder.setCallback(EncoderCallback(), encoderHandler)
             encoder.configure(format(encoder), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             val input = encoder.createInputSurface()
+            encoderInput = input
             encoder.start()
-            pipe = GlPipe(input, size, size, info.sensorDegrees, info.front, handler).also {
+            val onError = { e: RuntimeException -> fail(StopReason.CAMERA_ERROR, e) }
+            pipe = GlPipe(input, size, size, info.sensorDegrees, info.front, handler, onError).also {
                 it.rotation = rotation
                 preview?.let { surface -> it.setPreview(surface, previewSize) }
             }
@@ -255,11 +264,13 @@ class CameraEngine(private val context: Context) : Camera {
         }
 
         fun close() {
+            synchronized(outputLock) { closed = true }
             runCatching { session?.close() }
             runCatching { device?.close() }
             runCatching { pipe?.release() }
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
+            encoderInput?.release()
         }
 
         private inner class DeviceCallback : CameraDevice.StateCallback() {
@@ -306,12 +317,15 @@ class CameraEngine(private val context: Context) : Camera {
         }
 
         private inner class EncoderCallback : MediaCodec.Callback() {
-            override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+            override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) =
+                synchronized(outputLock) { if (!closed) send(codec, index, info) }
+
+            private fun send(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
                 try {
                     val buffer = codec.getOutputBuffer(index) ?: return
                     buffer.position(info.offset).limit(info.offset + info.size)
                     when {
-                        !active || info.size == 0 -> {}
+                        info.size == 0 -> {}
                         info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0 ->
                             sink.config(ByteArray(info.size).also(buffer::get))
                         else -> {
@@ -321,7 +335,7 @@ class CameraEngine(private val context: Context) : Camera {
                     }
                     codec.releaseOutputBuffer(index, false)
                 } catch (_: IllegalStateException) {
-                    // 정지하는 동안 도착한 콜백.
+                    // 인코더 오류. 자세한 내용은 onError로 옴.
                 }
             }
 

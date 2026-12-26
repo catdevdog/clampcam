@@ -35,20 +35,21 @@ def check(name: str, ok: bool, detail: str) -> None:
     print(f"{'통과' if ok else '실패'}  {name}: {detail}", flush=True)
 
 
-def make_video(path: Path) -> None:
+def make_video(path: Path, width: int, height: int) -> None:
     """프레임 번호를 위쪽 12칸에 이진수로 그린 영상."""
     args = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p"]
-    args += ["-s", f"{WIDTH}x{HEIGHT}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "ultrafast"]
+    args += ["-s", f"{width}x{height}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "ultrafast"]
     args += ["-b:v", "8M", "-x264-params", "aud=1:bframes=0:keyint=60:scenecut=0", "-f", "h264", str(path)]
     p = subprocess.Popen(args, stdin=subprocess.PIPE)
-    bar, half = WIDTH // 12, WIDTH // 8
-    lower = b"".join(bytes([y]) * (WIDTH // 4) for y, _, _ in COLOURS) * (HEIGHT * 3 // 4)
+    bar, half = width // 12, width // 8
+    lower = b"".join(bytes([y]) * (width // 4) for y, _, _ in COLOURS) * (height * 3 // 4)
     chroma = b""
     for c in (1, 2):
-        chroma += bytes([128]) * (WIDTH // 2 * (HEIGHT // 8))
-        chroma += b"".join(bytes([v[c]]) * half for v in COLOURS) * (HEIGHT // 2 - HEIGHT // 8)
+        chroma += bytes([128]) * (width // 2 * (height // 8))
+        chroma += b"".join(bytes([v[c]]) * half for v in COLOURS) * (height // 2 - height // 8)
     for n in range(LOOP):
-        upper = b"".join(bytes([220 if n >> i & 1 else 30]) * bar for i in range(12)) * (HEIGHT // 4)
+        row = b"".join(bytes([220 if n >> i & 1 else 30]) * bar for i in range(12))
+        upper = row.ljust(width, row[-1:]) * (height // 4)
         p.stdin.write(upper + lower + chroma)
     p.stdin.close()
     if p.wait():
@@ -195,7 +196,9 @@ def main() -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         tmp = Path(folder)
         video = tmp / "in.h264"
-        make_video(video)
+        make_video(video, WIDTH, HEIGHT)
+        front = tmp / "front.h264"
+        make_video(front, 1280, 720)
 
         who = UserProcess(["whoami", "/groups"], tmp)
         who.wait_for("S-1-16-")
@@ -203,7 +206,7 @@ def main() -> None:
         groups = "\n".join(who.lines)
         check("관리자 권한 없이 실행", "deny only" in groups and "S-1-16-8192" in groups, "보통 무결성 수준")
 
-        phone = Process([*PHONE, video, "0"])
+        phone = Process([*PHONE, video, "0", front])
         port = phone.wait_for(r"대기 중: (\d+)")[1]
         if repeat:
             reopen([Path(clampcam).resolve(), "camera", "--addr", f"127.0.0.1:{port}"], captures, repeat, tmp)
@@ -222,6 +225,7 @@ def main() -> None:
                 pair = [Capture(captures[i % len(captures)], (1920, 1080), 30, 5, tmp, "shared") for i in (0, 1)]
                 for i, c in enumerate(pair):
                     normal(c, f"두 앱 동시에, {i + 1}번", began)
+                switch_lens(captures[0], phone, tmp)
                 phone = reconnect(captures[0], phone, video, port, tmp)
                 stop_on_phone(captures[0], phone, camera, tmp)
         finally:
@@ -293,6 +297,29 @@ def normal(capture: Capture, name: str, began: float) -> None:
     for a, b in long:
         machine = PAUSES.within(a, b)
         print(f"      {a - frames[0][0]:.1f}초에 {(b - a) * 1000:.0f}ms 멈춤. 그중 머신 정지 {machine * 1000:.0f}ms", flush=True)
+
+
+def switch_lens(exe: str, phone: Process, tmp: Path) -> None:
+    """앱이 카메라를 쓰는 동안 폰에서 렌즈를 바꿈. 전면은 720p라 영상 크기도 바뀜."""
+    capture = Capture(exe, (1920, 1080), 30, 10, tmp)
+    capture.process.wait_for("첫 프레임까지")
+    time.sleep(1)
+    changes = 10
+    for _ in range(changes):
+        phone.p.stdin.write(b"lens\n")
+        phone.p.stdin.flush()
+        time.sleep(0.6)
+    frames = capture.frames()
+    if not frames:
+        return
+    good = [n for _, n, _ in frames if n is not None and n < LOOP]
+    # 렌즈가 바뀌면 영상이 처음부터 다시 나오므로 번호가 줄어듦.
+    restarts = sum(b < a for a, b in zip(good, good[1:]))
+    gap = max(b[0] - a[0] for a, b in zip(frames, frames[1:]))
+    check("렌즈 전환 화면 내용", len(good) == len(frames), f"{len(good)}/{len(frames)}")
+    check("렌즈 전환 횟수", restarts >= changes, f"{changes}번 바꾸고 {restarts}번 새로 시작")
+    pause = PAUSES.within(frames[0][0], frames[-1][0])
+    check("렌즈 전환 중 카메라 유지", gap < 0.3 + pause, f"가장 긴 간격 {gap * 1000:.0f}ms")
 
 
 def reconnect(exe: str, phone: Process, video: Path, port: str, tmp: Path) -> Process:

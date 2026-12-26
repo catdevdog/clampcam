@@ -69,6 +69,42 @@ jobs:
           path: android/*/build/reports
           retention-days: 7
 
+  lens:
+    name: 렌즈 전환 시험 (Android ${{ matrix.version }})
+    needs: android
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { version: 10, api: 29 }
+          - { version: 16, api: 36 }
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: clampcam-android
+      - name: 에뮬레이터 켜기
+        env:
+          IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
+          LOG: ${{ runner.temp }}/emulator.log
+        run: |
+          sudo chmod 666 /dev/kvm
+          export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export ANDROID_AVD_HOME=$RUNNER_TEMP/avd
+          mkdir -p "$ANDROID_AVD_HOME"
+          (yes || true) | sdkmanager --install emulator "$IMAGE" > /dev/null
+          echo no | avdmanager create avd -n phone -k "$IMAGE" -d pixel_5
+          nohup emulator -avd phone -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect \
+            -memory 4096 -cores 4 -camera-back emulated -camera-front emulated > "$LOG" 2>&1 &
+          timeout 240 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' ||
+            { tail -20 "$LOG"; exit 1; }
+          sleep 10
+          adb install app-debug.apk
+      - run: python3 scripts/lens.py 60
+
   interop:
     name: 연동 시험 (${{ matrix.name }})
     needs: [pc, android]
