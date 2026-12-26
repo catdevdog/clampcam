@@ -6,8 +6,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -16,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -83,6 +88,31 @@ fun Label(
         lineBreak = if (bold) LineBreak.Heading else LineBreak.Paragraph,
     ),
 )
+
+/** 여러 개 중 하나를 고르는 줄. */
+@Composable
+fun <T> Choice(
+    options: List<T>,
+    selected: (T) -> Boolean,
+    colors: Palette,
+    text: @Composable (T) -> String,
+    description: @Composable (T) -> String? = { null },
+    onChange: (T) -> Unit,
+) = Row(Modifier.fillMaxWidth().clip(Corner).border(1.dp, colors.line, Corner)) {
+    for (option in options) {
+        val on = selected(option)
+        val spoken = description(option)
+        Box(
+            Modifier
+                .weight(1f)
+                .heightIn(min = 52.dp)
+                .background(if (on) colors.fill else Color.Transparent)
+                .selectable(on, role = Role.RadioButton) { onChange(option) }
+                .semantics { spoken?.let { contentDescription = it } },
+            Alignment.Center,
+        ) { Label(text(option), if (on) colors.onFill else colors.text, bold = true) }
+    }
+}
 
 @Composable
 fun Button(

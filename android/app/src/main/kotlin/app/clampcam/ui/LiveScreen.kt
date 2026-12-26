@@ -6,7 +6,6 @@ import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.AndroidExternalSurface
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -29,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -43,14 +40,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -59,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import app.clampcam.LinkState
 import app.clampcam.R
 import app.clampcam.link.Lens
+import app.clampcam.link.Route
 import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.delay
@@ -89,7 +85,7 @@ fun LiveScreen(link: LinkState, wide: Boolean, actions: AppActions) {
             touches++
         }
         BackHandler(onBack = wake)
-        DimScreen(link.pc.orEmpty(), seconds, wake)
+        DimScreen(target(link), seconds, wake)
         return
     }
     val watchTouches = Modifier.pointerInput(Unit) {
@@ -136,7 +132,7 @@ private fun Status(link: LinkState, seconds: Long, insets: WindowInsetsSides) = 
         .padding(horizontal = 20.dp, vertical = 14.dp),
 ) {
     Label(stringResource(R.string.live, clock(seconds)), Color.White, size = 22.sp, bold = true)
-    Label(stringResource(R.string.live_to, link.pc.orEmpty()), Color.White)
+    Label(target(link), Color.White)
 }
 
 /** PC로 가는 영상과 같은 범위. */
@@ -172,31 +168,29 @@ private fun ColumnScope.Controls(link: LinkState, actions: AppActions, upright: 
 }
 
 @Composable
-private fun ZoomChoice(steps: List<Float>, current: Float, onChange: (Float) -> Unit) = Row(
-    Modifier.fillMaxWidth().clip(Corner).border(1.dp, Dark.line, Corner),
-) {
-    for (zoom in steps) {
-        val on = abs(zoom - current) < 0.05f
-        val text = String.format(Locale.ROOT, if (zoom % 1f == 0f) "%.0f×" else "%.1f×", zoom)
-        val description = stringResource(R.string.zoom, text)
-        Box(
-            Modifier
-                .weight(1f)
-                .heightIn(min = 52.dp)
-                .background(if (on) Dark.fill else Color.Transparent)
-                .selectable(on, role = Role.RadioButton) { onChange(zoom) }
-                .semantics { contentDescription = description },
-            Alignment.Center,
-        ) { Label(text, if (on) Dark.onFill else Dark.text, bold = true) }
-    }
+private fun ZoomChoice(steps: List<Float>, current: Float, onChange: (Float) -> Unit) {
+    fun label(zoom: Float) = String.format(Locale.ROOT, if (zoom % 1f == 0f) "%.0f×" else "%.1f×", zoom)
+    Choice(
+        steps,
+        selected = { abs(it - current) < 0.05f },
+        colors = Dark,
+        text = { label(it) },
+        description = { stringResource(R.string.zoom, label(it)) },
+        onChange = onChange,
+    )
 }
+
+/** 연결된 PC와 지금 쓰는 길. */
+@Composable
+private fun target(link: LinkState) =
+    stringResource(if (link.route == Route.WIFI) R.string.live_to_wifi else R.string.live_to_usb, link.pc.orEmpty())
 
 /** 렌즈가 지원하는 배율 중 자주 쓰는 값. */
 fun zoomSteps(lens: Lens): List<Float> =
     listOfNotNull(lens.zoomMin.takeIf { it < 0.95f }) + listOf(1f, 2f, 5f).filter { it <= lens.zoomMax }
 
 @Composable
-private fun DimScreen(pc: String, seconds: Long, onWake: () -> Unit) = Column(
+private fun DimScreen(target: String, seconds: Long, onWake: () -> Unit) = Column(
     Modifier
         .fillMaxSize()
         .background(Color.Black)
@@ -213,7 +207,7 @@ private fun DimScreen(pc: String, seconds: Long, onWake: () -> Unit) = Column(
             Label(stringResource(R.string.dim_live), LiveRedOnBlack, size = 22.sp, bold = true)
         }
         Label(clock(seconds), Color(0xFFD6D6D3), size = 72.sp)
-        Label(stringResource(R.string.live_to, pc), Color(0xFFB4B4B0))
+        Label(target, Color(0xFFB4B4B0))
     }
     Label(stringResource(R.string.dim_wake), Color(0xFFD6D6D3), Modifier.padding(bottom = 40.dp), align = TextAlign.Start)
 }

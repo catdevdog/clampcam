@@ -1,16 +1,21 @@
 //! QR 코드로 폰을 등록.
 
 use std::io::{self, IsTerminal, Write};
+use std::net::SocketAddr;
+use std::sync::mpsc::{channel, Receiver};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use clampcam_core::find::Finder;
 use clampcam_core::pair::PairingCode;
-use clampcam_core::session;
+use clampcam_core::{session, WIFI_PORT};
 use qrcode::{Color, EcLevel, QrCode};
 
 use crate::link::pc;
 use crate::{passed, Options, Result};
+
+/// 이때까지 폰을 찾지 못하면 주소를 물음.
+const ASK_AFTER: Duration = Duration::from_secs(20);
 
 pub fn run(o: &Options) -> Result<()> {
     let (store, pc) = pc()?;
@@ -25,10 +30,25 @@ pub fn run(o: &Options) -> Result<()> {
 
     let deadline = o.deadline();
     let mut last_problem = String::new();
+    let mut typed = o.addr;
+    let ask_at = Instant::now() + ASK_AFTER;
+    let mut answers = None;
     while !passed(deadline) {
         let hint = code.hint();
-        let found = finder.phones().into_iter().filter(|f| f.pair.as_deref() == Some(&hint)).flat_map(|f| f.addrs);
-        for addr in o.addr.into_iter().chain(found) {
+        let found: Vec<_> =
+            finder.phones().into_iter().filter(|f| f.pair.as_deref() == Some(&hint)).flat_map(|f| f.addrs).collect();
+        if typed.is_none() && found.is_empty() && answers.is_none() && Instant::now() >= ask_at {
+            eprintln!("\n스캔했는데도 넘어가지 않으면, 폰에 나온 주소를 여기에 입력하고 Enter를 누르세요.");
+            answers = Some(read_lines());
+        }
+        if let Some(line) = answers.as_ref().and_then(|a: &Receiver<String>| a.try_recv().ok()) {
+            typed = parse_addr(&line);
+            match typed {
+                Some(addr) => eprintln!("{addr}에 연결하는 중"),
+                None => eprintln!("192.168.0.5 같은 형식으로 입력하세요."),
+            }
+        }
+        for addr in typed.into_iter().chain(found) {
             match session::pair(&pc, addr, &code, Duration::from_secs(2)) {
                 Ok(Some(phone)) => {
                     eprintln!("{}을(를) 등록했습니다. 이제 케이블 없이 clampcam camera를 쓸 수 있습니다.", phone.name);
@@ -36,7 +56,7 @@ pub fn run(o: &Options) -> Result<()> {
                 }
                 Ok(None) => {}
                 // 주소를 직접 적었으면 아직 스캔하지 않은 폰이 접속을 거부하는 것이 정상.
-                Err(session::ConnectError::AppNotOpen) if o.addr.is_some() => {}
+                Err(session::ConnectError::AppNotOpen) if o.addr == Some(addr) => {}
                 Err(e) => {
                     let problem = e.to_string();
                     if problem != last_problem {
@@ -49,6 +69,24 @@ pub fn run(o: &Options) -> Result<()> {
         thread::sleep(Duration::from_millis(300));
     }
     Err("등록하지 못했습니다.\n폰과 PC가 같은 네트워크에 있는지 확인하세요.".into())
+}
+
+fn read_lines() -> Receiver<String> {
+    let (tx, rx) = channel();
+    thread::spawn(move || {
+        for line in io::stdin().lines().map_while(std::result::Result::ok) {
+            if !line.trim().is_empty() && tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    rx
+}
+
+/// 포트가 없으면 기본 포트.
+pub fn parse_addr(text: &str) -> Option<SocketAddr> {
+    let text = text.trim();
+    text.parse().ok().or_else(|| Some(SocketAddr::new(text.parse().ok()?, WIFI_PORT)))
 }
 
 /// 글자 한 칸에 위아래 두 점을 그림.
@@ -103,6 +141,13 @@ fn colors_work() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_address_shown_on_the_phone() {
+        assert_eq!(parse_addr(" 192.168.0.5\r\n"), Some(([192, 168, 0, 5], WIFI_PORT).into()));
+        assert_eq!(parse_addr("192.168.0.5:40000"), Some(([192, 168, 0, 5], 40000).into()));
+        assert_eq!(parse_addr("192.168.0"), None);
+    }
 
     #[test]
     fn code_fits_in_a_small_terminal() {

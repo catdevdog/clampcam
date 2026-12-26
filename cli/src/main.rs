@@ -184,7 +184,9 @@ fn run() -> Result<()> {
                 return Ok(());
             }
             Long("serial") => o.serial = Some(args.value()?.string()?),
-            Long("addr") => o.addr = Some(args.value()?.parse()?),
+            Long("addr") => o.addr = Some(args.value()?.parse_with(|s| {
+                pair::parse_addr(s).ok_or("192.168.0.5:28470 형식으로 입력하세요")
+            })?),
             Long("usb") => o.usb = true,
             Long("wifi") => o.wifi = true,
             Long("lens") => o.lens = Some(args.value()?.string()?),

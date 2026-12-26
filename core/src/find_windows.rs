@@ -77,8 +77,11 @@ fn browse() {
     }
 }
 
-unsafe extern "system" fn found(_: u32, _: *const c_void, records: *const DNS_RECORDW) {
+unsafe extern "system" fn found(status: u32, _: *const c_void, records: *const DNS_RECORDW) {
     let mut names = Vec::new();
+    if std::env::var_os("CLAMPCAM_TRACE").is_some() {
+        eprintln!("TRACE browse {status} {}", records.is_null());
+    }
     let mut next = records;
     while let Some(record) = next.as_ref() {
         if record.wType == DNS_TYPE_PTR.0 {
@@ -113,8 +116,11 @@ fn look_up(key: String) {
     }
 }
 
-unsafe extern "system" fn resolved(_: u32, context: *const c_void, instance: *const DNS_SERVICE_INSTANCE) {
+unsafe extern "system" fn resolved(status: u32, context: *const c_void, instance: *const DNS_SERVICE_INSTANCE) {
     let lookup = &*context.cast::<Lookup>();
+    if std::env::var_os("CLAMPCAM_TRACE").is_some() {
+        eprintln!("TRACE resolve {status} {} {}", lookup.key, instance.is_null());
+    }
     if let Some(i) = instance.as_ref() {
         let property = |key: &str| {
             (0..i.dwPropertyCount as usize)

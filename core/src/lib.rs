@@ -14,4 +14,6 @@ mod stream;
 pub const PHONE_SOCKET: &str = "clampcam";
 /// `adb`로 폰 앱을 열 때 쓰는 구성 요소 이름.
 pub const PHONE_ACTIVITY: &str = "app.clampcam/.MainActivity";
+/// 폰이 네트워크에서 기본으로 쓰는 포트.
+pub const WIFI_PORT: u16 = 28470;
 pub const PROTOCOL_VERSION: u32 = 1;

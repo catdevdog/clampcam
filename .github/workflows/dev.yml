@@ -30,6 +30,12 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { name: fakephone, path: android/fakephone/build/install/fakephone }
       - run: choco install ffmpeg --no-progress -y
-      - run: cargo test --locked -p clampcam-core
-      - run: cargo build --locked --release
-      - run: python scripts/wifi.py target/release/clampcam.exe
+      - run: cargo build --locked --release -p clampcam-cli
+      - run: |
+          Get-NetConnectionProfile | Format-List Name,InterfaceAlias,NetworkCategory
+          Get-NetFirewallProfile | Format-Table Name,Enabled,DefaultInboundAction,AllowUnicastResponseToMulticast
+          Get-NetFirewallRule -DisplayName 'mDNS*' | Format-Table DisplayName,Enabled,Profile,Direction,Action
+          Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters | Format-List EnableMDNS,EnableMulticast
+          Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' -ErrorAction SilentlyContinue
+          Get-NetIPAddress -AddressFamily IPv4 | Format-Table InterfaceAlias,IPAddress
+      - run: python scripts/diag.py

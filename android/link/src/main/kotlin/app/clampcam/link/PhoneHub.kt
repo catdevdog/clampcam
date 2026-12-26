@@ -94,7 +94,7 @@ class PhoneHub(
         members.removeAll { it.session === session }
         if (owner === session) {
             owner = null
-            if (active != null) {
+            if (active != null && !timer.isShutdown) {
                 grace = timer.schedule(::giveUp, graceMs, TimeUnit.MILLISECONDS)
                 return
             }
@@ -188,6 +188,15 @@ class PhoneHub(
     /** 등록을 해제한 PC의 연결을 모두 끊음. */
     fun disconnect(id: String) {
         val sessions = synchronized(this) { if (pcId == id) members.map { it.session } else emptyList() }
+        sessions.forEach { it.disconnect() }
+    }
+
+    /** 모든 연결을 끊고 더 기다리지 않음. */
+    fun close() {
+        val sessions = synchronized(this) {
+            timer.shutdownNow()
+            members.map { it.session }
+        }
         sessions.forEach { it.disconnect() }
     }
 
