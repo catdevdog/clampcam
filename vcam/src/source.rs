@@ -9,7 +9,9 @@ use windows::Win32::Media::KernelStreaming::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 
+use crate::camera::OWNER;
 use crate::log::log;
+use crate::shared::Owner;
 use crate::stream::{Stream, STREAM_ID};
 
 /// 앱이 고를 수 있는 형식. 첫 번째가 기본값.
@@ -54,7 +56,7 @@ impl Source {
             activate.CopyAllItems(&attributes)?;
             attributes.SetUnknown(&MF_DEVICEMFT_SENSORPROFILE_COLLECTION, &profiles()?)?;
 
-            let stream = ComObject::new(Stream::new(stream_descriptor)?);
+            let stream = ComObject::new(Stream::new(stream_descriptor, owner(activate))?);
             let source = ComObject::new(Source {
                 attributes,
                 events: MFCreateEventQueue()?,
@@ -79,6 +81,14 @@ impl Source {
             Err(MF_E_INVALIDSTREAMNUMBER.into())
         }
     }
+}
+
+/// 카메라를 켠 사용자. PC 도구가 아닌 프로그램이 만들었으면 없음.
+fn owner(activate: &IMFAttributes) -> Option<Owner> {
+    let mut text = [0u16; 200];
+    let mut len = 0;
+    unsafe { activate.GetString(&OWNER, &mut text, Some(&mut len)) }.ok()?;
+    Owner::parse(&String::from_utf16_lossy(text.get(..len as usize)?))
 }
 
 fn media_type((width, height, fps): (u32, u32, u32)) -> Result<IMFMediaType> {

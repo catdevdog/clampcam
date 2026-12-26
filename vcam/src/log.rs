@@ -1,6 +1,7 @@
 //! 서비스 안에서 도는 코드라 화면에 쓸 수 없음.
 //!
 //! 관리자가 `HKLM\SOFTWARE\Clampcam`의 `Log`에 파일 경로를 넣으면 그 파일에 남김.
+//! 카메라 서비스(LocalService)가 쓸 수 있는 파일이어야 함.
 
 use std::fs::OpenOptions;
 use std::io::Write;

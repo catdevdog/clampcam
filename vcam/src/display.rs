@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use crate::notice::{self, Notice};
-use crate::shared::Shared;
+use crate::shared::{Owner, Shared};
 
 /// 끊겨도 이 시간 안에 돌아오면 마지막 화면이 멈춘 것으로만 보임.
 const HOLD: Duration = Duration::from_secs(2);
@@ -20,11 +20,11 @@ struct Inner {
 }
 
 impl Display {
-    pub fn new() -> Display {
+    pub fn new(owner: Owner) -> Display {
         let inner = Inner { shared: None, notice: Some((Notice::Waiting, Instant::now())), shown: false };
         let inner = Arc::new(Mutex::new(inner));
         let weak = Arc::downgrade(&inner);
-        std::thread::spawn(move || watch(weak));
+        std::thread::spawn(move || watch(weak, owner));
         Display(inner)
     }
 
@@ -46,17 +46,11 @@ impl Display {
     }
 }
 
-impl Default for Display {
-    fn default() -> Self {
-        Display::new()
-    }
-}
-
-fn watch(inner: Weak<Mutex<Inner>>) {
+fn watch(inner: Weak<Mutex<Inner>>, owner: Owner) {
     while let Some(inner) = inner.upgrade() {
         let mut inner = inner.lock().unwrap();
         if inner.shared.is_none() {
-            inner.shared = Shared::open().ok();
+            inner.shared = Shared::open(&owner).ok();
         }
         if let (Some(shared), Some((notice, at)), false) = (&inner.shared, inner.notice, inner.shown) {
             if Instant::now() >= at {

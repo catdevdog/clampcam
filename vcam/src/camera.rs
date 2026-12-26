@@ -7,8 +7,13 @@ use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Threading::CreateMutexW;
 
+use crate::shared::Owner;
+
 /// DLL이 만드는 카메라의 고유 번호.
 pub const CLSID: GUID = GUID::from_u128(0x97209321_bb20_48c2_a2e9_c74dbbb23ea4);
+
+/// 카메라를 켠 사용자의 SID를 DLL에 알리는 속성.
+pub const OWNER: GUID = GUID::from_u128(0x134e1667_2dcb_4859_afec_2857b96cee1b);
 
 pub fn clsid_text() -> String {
     format!("{{{CLSID:?}}}")
@@ -22,7 +27,7 @@ pub struct Camera {
 
 impl Camera {
     /// 이미 켜져 있으면 `ERROR_ALREADY_EXISTS`, Windows 설정에서 카메라를 꺼 두었으면 `E_ACCESSDENIED`.
-    pub fn start() -> Result<Camera> {
+    pub fn start(owner: &Owner) -> Result<Camera> {
         unsafe {
             let only_one = OwnedHandle::from_raw_handle(CreateMutexW(None, false, w!("Local\\Clampcam.Camera"))?.0);
             if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -38,6 +43,7 @@ impl Camera {
                 None,
             )?;
             let camera = Camera { camera, _only_one: only_one };
+            camera.camera.SetString(&OWNER, &HSTRING::from(owner.as_str()))?;
             camera.camera.Start(None)?;
             Ok(camera)
         }

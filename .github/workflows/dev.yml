@@ -2,7 +2,6 @@ name: 가상 카메라 개발
 on:
   push:
     branches: [claude/vcam]
-concurrency: { group: dev, cancel-in-progress: true }
 jobs:
   phone:
     runs-on: ubuntu-latest
@@ -41,7 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
-        long: ["", "--minutes 10"]
+        long: ["--minutes 10"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env: { PYTHONUTF8: 1 }

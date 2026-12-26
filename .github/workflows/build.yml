@@ -2,7 +2,7 @@ name: 빌드
 
 on:
   push:
-    branches: [main]
+    branches: [main, claude/vcam]
   pull_request:
   workflow_dispatch:
 
@@ -139,6 +139,8 @@ jobs:
         run: |
           foreach ($k in 'webcam', 'webcam\NonPackaged') { reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$k" /v Value /d Allow /f }
           reg add HKLM\SOFTWARE\Clampcam /v Log /d C:\Windows\Temp\clampcam.log /f
+          New-Item C:\Windows\Temp\clampcam.log
+          icacls C:\Windows\Temp\clampcam.log /grant '*S-1-1-0:(M)'
           target/release/clampcam.exe install
       - run: python scripts/vcam.py target/release/clampcam.exe target/release/examples/capture.exe target/i686-pc-windows-msvc/release/examples/capture.exe
       - if: always()

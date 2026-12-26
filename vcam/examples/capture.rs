@@ -118,6 +118,13 @@ mod imp {
             }
         }
         println!("형식: {}", seen.join(", "));
+        if shared {
+            // 함께 쓰는 앱은 형식을 바꿀 수 없음.
+            let now = reader.GetCurrentMediaType(stream)?.GetUINT64(&MF_MT_FRAME_SIZE)?;
+            println!("지금 형식: {}x{}", now >> 32, now as u32);
+            assert_eq!(now, u64::from(width) << 32 | u64::from(height));
+            return Ok(reader);
+        }
         let Some(wanted) = wanted else {
             println!("NV12 {width}x{height}@{fps} 형식이 없음");
             std::process::exit(1);

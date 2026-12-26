@@ -15,7 +15,7 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use crate::log::log;
 use crate::pace::{Next, Pace};
 use crate::scale::Target;
-use crate::shared::{Shared, Timer};
+use crate::shared::{Owner, Shared, Timer};
 use crate::source::{attributes, event_queue, no_controls};
 
 pub const STREAM_ID: u32 = 0;
@@ -25,6 +25,7 @@ pub struct Stream {
     pub attributes: IMFAttributes,
     events: IMFMediaEventQueue,
     descriptor: IMFStreamDescriptor,
+    owner: Option<Owner>,
     state: Mutex<State>,
 }
 
@@ -43,7 +44,7 @@ struct State {
 }
 
 impl Stream {
-    pub fn new(descriptor: IMFStreamDescriptor) -> Result<Stream> {
+    pub fn new(descriptor: IMFStreamDescriptor, owner: Option<Owner>) -> Result<Stream> {
         let attributes = attributes(4)?;
         unsafe {
             for a in [&attributes, &descriptor.cast()?] {
@@ -56,6 +57,7 @@ impl Stream {
                 attributes,
                 events: MFCreateEventQueue()?,
                 descriptor,
+                owner,
                 state: Default::default(),
             })
         }
@@ -132,7 +134,7 @@ impl Stream {
             events: self.events.clone(),
             // Windows는 카메라를 켤 때 이 DLL을 PC 도구 안에서도 불러옴. 거기서는 공유 메모리를 만들
             // 권한이 없으므로, 서비스가 영상을 시작할 때 만듦.
-            shared: Shared::create()?,
+            shared: Shared::create(self.owner.as_ref().ok_or(E_ACCESSDENIED)?)?,
             timer: Timer::new()?,
             allocator,
             size: (width as usize, height as usize),

@@ -4,23 +4,63 @@
 
 use std::time::Duration;
 
-use windows::core::{w, Result, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, INVALID_HANDLE_VALUE};
+use windows::core::{Result, HSTRING, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, LocalFree, E_UNEXPECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE};
 use windows::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
-use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows::Win32::Security::{
+    GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+};
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Threading::*;
 
 use crate::layout::{Frames, SIZE};
 
-const MEMORY: PCWSTR = w!("Global\\Clampcam.Frames.1");
-const SIGNAL: PCWSTR = w!("Global\\Clampcam.NewFrame.1");
+/// 카메라를 켠 사용자의 SID. 같은 PC의 다른 사용자는 영상을 볼 수 없음.
+#[derive(Clone)]
+pub struct Owner(String);
 
-/// 서비스는 모든 권한, 이 PC에 로그인한 사용자는 메모리 읽기/쓰기와 신호 보내기만.
-const MEMORY_ACCESS: PCWSTR = w!("D:P(A;;GA;;;SY)(A;;GA;;;LS)(A;;GA;;;BA)(A;;0x0006;;;IU)");
-const SIGNAL_ACCESS: PCWSTR = w!("D:P(A;;GA;;;SY)(A;;GA;;;LS)(A;;GA;;;BA)(A;;0x0002;;;IU)");
+impl Owner {
+    /// 이 프로그램을 실행한 사용자.
+    pub fn current() -> Result<Owner> {
+        unsafe {
+            let mut token = HANDLE::default();
+            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
+            let token = Handle(token);
+            // 정렬을 맞추려고 u64로 받음. SID는 68바이트를 넘지 않음.
+            let mut user = [0u64; 32];
+            let mut len = 0;
+            let to = Some(user.as_mut_ptr().cast());
+            GetTokenInformation(token.0, TokenUser, to, size_of_val(&user) as u32, &mut len)?;
+            let mut text = PWSTR::null();
+            ConvertSidToStringSidW((*user.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut text)?;
+            let sid = text.to_string();
+            LocalFree(Some(HLOCAL(text.0.cast())));
+            Ok(Owner(sid.map_err(|_| E_UNEXPECTED)?))
+        }
+    }
+
+    /// 다른 프로그램이 준 값이므로 SID 모양인지 확인함.
+    pub fn parse(text: &str) -> Option<Owner> {
+        let digits = text.strip_prefix("S-1-")?;
+        let ok = (1..180).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+        ok.then(|| Owner(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    fn name(&self, object: &str) -> HSTRING {
+        format!("Global\\Clampcam.{object}.1.{}", self.0).into()
+    }
+
+    /// 서비스는 모든 권한, 사용자는 `rights`만.
+    fn access(&self, rights: &str) -> HSTRING {
+        format!("D:P(A;;GA;;;SY)(A;;GA;;;LS)(A;;{rights};;;{})", self.0).into()
+    }
+}
 
 struct Handle(HANDLE);
 
@@ -42,22 +82,25 @@ unsafe impl Sync for Shared {}
 
 impl Shared {
     /// DLL에서 씀. 이미 있으면 같은 것을 엶.
-    pub fn create() -> Result<Shared> {
+    pub fn create(owner: &Owner) -> Result<Shared> {
         unsafe {
-            let memory = with_access(MEMORY_ACCESS, |a| {
-                CreateFileMappingW(INVALID_HANDLE_VALUE, Some(a), PAGE_READWRITE, 0, SIZE as u32, MEMORY)
+            // 읽기와 쓰기.
+            let memory = with_access(&owner.access("0x0006"), |a| {
+                CreateFileMappingW(INVALID_HANDLE_VALUE, Some(a), PAGE_READWRITE, 0, SIZE as u32, &owner.name("Frames"))
             })?;
             let memory = Handle(memory);
-            let signal = with_access(SIGNAL_ACCESS, |a| CreateEventW(Some(a), false, false, SIGNAL))?;
+            // 신호 보내기.
+            let signal =
+                with_access(&owner.access("0x0002"), |a| CreateEventW(Some(a), false, false, &owner.name("NewFrame")))?;
             Shared::map(memory, Handle(signal))
         }
     }
 
     /// PC 도구에서 씀. 카메라를 쓰는 앱이 아직 없으면 실패함.
-    pub fn open() -> Result<Shared> {
+    pub fn open(owner: &Owner) -> Result<Shared> {
         unsafe {
-            let memory = Handle(OpenFileMappingW((FILE_MAP_READ | FILE_MAP_WRITE).0, false, MEMORY)?);
-            let signal = Handle(OpenEventW(EVENT_MODIFY_STATE, false, SIGNAL)?);
+            let memory = Handle(OpenFileMappingW((FILE_MAP_READ | FILE_MAP_WRITE).0, false, &owner.name("Frames"))?);
+            let signal = Handle(OpenEventW(EVENT_MODIFY_STATE, false, &owner.name("NewFrame"))?);
             Shared::map(memory, signal)
         }
     }
@@ -111,7 +154,7 @@ impl Drop for Shared {
     }
 }
 
-unsafe fn with_access<T>(sddl: PCWSTR, f: impl FnOnce(*const SECURITY_ATTRIBUTES) -> Result<T>) -> Result<T> {
+unsafe fn with_access<T>(sddl: &HSTRING, f: impl FnOnce(*const SECURITY_ATTRIBUTES) -> Result<T>) -> Result<T> {
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
     ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &mut descriptor, None)?;
     let attributes = SECURITY_ATTRIBUTES {
@@ -120,6 +163,20 @@ unsafe fn with_access<T>(sddl: PCWSTR, f: impl FnOnce(*const SECURITY_ATTRIBUTES
         bInheritHandle: false.into(),
     };
     let result = f(&attributes);
-    windows::Win32::Foundation::LocalFree(Some(HLOCAL(descriptor.0)));
+    LocalFree(Some(HLOCAL(descriptor.0)));
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owner_accepts_only_a_sid() {
+        let me = Owner::current().unwrap();
+        assert_eq!(Owner::parse(me.as_str()).unwrap().as_str(), me.as_str());
+        for bad in ["", "S-1-", "WD", "S-1-5-21)(A;;GA;;;WD", "S-1-5-4\\..\\x"] {
+            assert!(Owner::parse(bad).is_none(), "{bad}");
+        }
+    }
 }

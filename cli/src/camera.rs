@@ -8,6 +8,7 @@ use clampcam_vcam::camera::Camera;
 use clampcam_vcam::decoder::Decoder;
 use clampcam_vcam::display::Display;
 use clampcam_vcam::install::{self, State};
+use clampcam_vcam::shared::Owner;
 use windows_core::HRESULT;
 
 use crate::{open, stream, End, Event, Fatal, Options, Result};
@@ -68,7 +69,8 @@ fn camera(o: &Options) -> Result<()> {
         State::Missing => return Err("먼저 clampcam install을 실행하세요.".into()),
         State::Different => return Err("Clampcam이 바뀌었습니다. clampcam install을 다시 실행하세요.".into()),
     }
-    let _camera = Camera::start().map_err(|e| match e.code() {
+    let owner = Owner::current()?;
+    let _camera = Camera::start(&owner).map_err(|e| match e.code() {
         ACCESS_DENIED => "Windows에서 카메라 사용이 꺼져 있습니다.\n설정 > 개인 정보 및 보안 > 카메라에서 \
             '카메라 액세스'와 '데스크톱 앱이 카메라에 액세스하도록 허용'을 켜세요."
             .into(),
@@ -77,7 +79,7 @@ fn camera(o: &Options) -> Result<()> {
     })?;
     eprintln!("카메라를 켰습니다. Zoom, OBS 등에서 Clampcam을 선택하세요. 끝내려면 Ctrl+C를 누르세요.");
 
-    let display = Display::new();
+    let display = Display::new(owner);
     let mut last_problem = String::new();
     // 연결한 뒤에 닫힌 앱은 사용자가 닫은 것일 수 있으므로 다시 열지 않음.
     let mut connected = false;
