@@ -106,7 +106,7 @@ def main() -> None:
             check("Wi-Fi 화면 깨짐", not errors, errors.strip()[:200] or "없음")
 
             # 에뮬레이터는 1초에 7장 정도만 만들므로 기준을 늦춤.
-            swap(cable, env, folder, limit=2.5)
+            swap("케이블", cable, "USB로", wifi.SWAPS, env, folder, limit=2.5)
 
             time.sleep(4)
             picture("paired")
