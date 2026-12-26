@@ -69,9 +69,9 @@ jobs:
           path: android/*/build/reports
           retention-days: 7
 
-  lens:
-    name: 렌즈 전환 시험 (Android ${{ matrix.version }})
-    needs: android
+  device:
+    name: 앱 시험 (Android ${{ matrix.version }})
+    needs: [pc, android]
     strategy:
       fail-fast: false
       matrix:
@@ -85,6 +85,22 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: clampcam-android
+      - uses: actions/download-artifact@v8
+        with:
+          name: clampcam-linux
+      # 에뮬레이터의 후면 카메라로 써서 QR 코드를 비춤.
+      - name: 가상 웹캠 켜기
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg v4l2loopback-dkms "linux-headers-$(uname -r)"
+          echo 'KERNEL=="video0", MODE="0666"' | sudo tee /etc/udev/rules.d/99-webcam.rules
+          sudo udevadm control --reload
+          sudo modprobe v4l2loopback video_nr=0 exclusive_caps=1
+          sudo udevadm settle
+          mkdir view
+          ffmpeg -v error -f lavfi -i color=gray:s=1280x720 -frames:v 1 view/view.png
+          nohup ffmpeg -v error -re -loop 1 -framerate 15 -i view/view.png -pix_fmt yuyv422 -f v4l2 /dev/video0 > "$RUNNER_TEMP/webcam.log" 2>&1 &
+          chmod +x clampcam
       - name: 에뮬레이터 켜기
         env:
           IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
@@ -98,15 +114,22 @@ jobs:
           (yes || true) | sdkmanager --install emulator "$IMAGE" > /dev/null
           echo no | avdmanager create avd -n phone -k "$IMAGE" -d pixel_5
           nohup emulator -avd phone -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect \
-            -memory 4096 -cores 4 -camera-back emulated -camera-front emulated > "$LOG" 2>&1 &
+            -memory 4096 -cores 4 -camera-back webcam0 -camera-front emulated > "$LOG" 2>&1 &
           timeout 240 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' ||
             { tail -20 "$LOG"; exit 1; }
           sleep 10
           adb install app-debug.apk
+      - run: python3 scripts/wifi_device.py ./clampcam view/view.png
       - run: python3 scripts/lens.py 60
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screens-${{ matrix.version }}
+          path: view/*.png
+          retention-days: 7
 
   interop:
-    name: 연동 시험 (${{ matrix.name }})
+    name: 연동 시험 (${{ matrix.title || matrix.name }})
     needs: [pc, android]
     strategy:
       fail-fast: false
@@ -114,6 +137,8 @@ jobs:
         include:
           - { name: windows, os: windows-latest, file: clampcam.exe }
           - { name: linux, os: ubuntu-latest, file: clampcam }
+          # Windows 11에서 도는 러너가 ARM뿐임. x64 프로그램도 그대로 실행됨.
+          - { name: windows, title: Windows 11, os: windows-11-arm, file: clampcam.exe }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -140,6 +165,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends ffmpeg
           chmod +x target/release/clampcam
       - run: python scripts/interop.py target/release/${{ matrix.file }}
+      - run: python scripts/wifi.py target/release/${{ matrix.file }}
 
   # 배포용은 x64뿐이지만, 실제 Windows 11에서 도는 러너가 ARM뿐이라 거기서도 시험함.
   camera:

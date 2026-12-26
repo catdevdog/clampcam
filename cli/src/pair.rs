@@ -57,6 +57,7 @@ pub fn run(o: &Options) -> Result<()> {
                 Ok(None) => {}
                 // 주소를 직접 적었으면 아직 스캔하지 않은 폰이 접속을 거부하는 것이 정상.
                 Err(session::ConnectError::AppNotOpen) if o.addr == Some(addr) => {}
+                Err(session::ConnectError::NotRegistered) if typed == Some(addr) => {}
                 Err(e) => {
                     let problem = e.to_string();
                     if problem != last_problem {

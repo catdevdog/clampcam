@@ -18,6 +18,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: app, path: android/app/build/outputs/apk/debug/app-debug.apk, retention-days: 1 }
   wifi:
+    if: false
     needs: phone
     strategy:
       fail-fast: false
@@ -52,8 +53,10 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends ffmpeg v4l2loopback-dkms v4l-utils linux-headers-$(uname -r) 2>&1 | tail -15
           find /lib/modules/$(uname -r) -name "videodev*" -o -name "v4l2loopback*"
-          sudo modprobe v4l2loopback video_nr=0 card_label=qr exclusive_caps=1
-          sudo chmod 666 /dev/video0
+          echo 'KERNEL=="video0", MODE="0666"' | sudo tee /etc/udev/rules.d/99-webcam.rules
+          sudo udevadm control --reload
+          sudo modprobe v4l2loopback video_nr=0 exclusive_caps=1
+          sudo udevadm settle
           mkdir -p $RUNNER_TEMP/view
           ffmpeg -v error -f lavfi -i color=gray:s=1280x720 -frames:v 1 $RUNNER_TEMP/view/view.png
           nohup ffmpeg -v error -re -loop 1 -framerate 15 -i $RUNNER_TEMP/view/view.png -pix_fmt yuyv422 -f v4l2 /dev/video0 > $RUNNER_TEMP/webcam.log 2>&1 &

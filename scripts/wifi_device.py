@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from interop import decode
-from lens import APP, Phone, adb, open_app
+from lens import APP, adb, connect, open_app
 from wifi import PC, Cable, Log, check, qr_image, swap
 import wifi
 
@@ -68,7 +68,7 @@ def main() -> None:
         cable = Cable(folder, int(adb("forward", "tcp:0", "localabstract:clampcam")))
         # 에뮬레이터의 네트워크는 밖에서 접속할 수 없어, adb로 폰의 네트워크 포트에 이어 줌.
         network = int(adb("forward", "tcp:0", "tcp:28470"))
-        phone = Phone(cable.phone_port)
+        phone = connect(cable.phone_port)
         print("렌즈:", phone.hello["lenses"], flush=True)
         phone.socket.close()
         env = {**os.environ, "CLAMPCAM_HOME": str(folder / "pc"), "CLAMPCAM_ADB": str(cable.adb)}
