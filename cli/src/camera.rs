@@ -3,8 +3,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use clampcam_core::adb::Problem;
-use clampcam_core::session::Session;
+use clampcam_core::message::Start;
 use clampcam_vcam::camera::Camera;
 use clampcam_vcam::decoder::Decoder;
 use clampcam_vcam::display::Display;
@@ -12,7 +11,8 @@ use clampcam_vcam::install::{self, State};
 use clampcam_vcam::shared::Owner;
 use windows_core::HRESULT;
 
-use crate::{open, passed, stream, End, Event, Fatal, Options, Result};
+use crate::link::{explain, Link, Links};
+use crate::{passed, stream, End, Event, Fatal, Options, Result};
 
 const ACCESS_DENIED: HRESULT = HRESULT(0x8007_0005_u32 as i32);
 const ALREADY_EXISTS: HRESULT = HRESULT(0x8007_00B7_u32 as i32);
@@ -79,16 +79,18 @@ fn camera(o: &Options) -> Result<()> {
     })?;
     eprintln!("카메라를 켰습니다. Zoom, OBS 등에서 Clampcam을 선택하세요. 끝내려면 Ctrl+C를 누르세요.");
 
+    let links = Links::new(o)?;
+    let mut want = o.start();
     let display = Display::new(owner);
     let mut last_problem = String::new();
     // 연결한 뒤에 닫힌 앱은 사용자가 닫은 것일 수 있으므로 다시 열지 않음.
     let mut connected = false;
     let deadline = o.deadline();
     while !passed(deadline) {
-        let result = open(o, !connected).and_then(|link| {
+        let result = links.open(!connected).and_then(|link| {
             connected = true;
             last_problem.clear();
-            show(&link.session, o, deadline, &display)
+            show(&links, link, &mut want, deadline, &display)
         });
         match result {
             Ok(End::Stopped) => display.stopped(),
@@ -106,10 +108,7 @@ fn camera(o: &Options) -> Result<()> {
             }
             Ok(End::Phone) => "폰이 연결을 닫았습니다.".to_owned(),
             Err(e) if e.is::<Fatal>() => return Err(e),
-            Err(e) => match e.downcast_ref::<Problem>() {
-                Some(p) => format!("{p}\n{}", p.action()),
-                None => e.to_string(),
-            },
+            Err(e) => explain(&*e),
         };
         if problem != last_problem {
             eprintln!("{problem}\n다시 연결하는 중");
@@ -120,11 +119,19 @@ fn camera(o: &Options) -> Result<()> {
     Ok(())
 }
 
-fn show(session: &Session, o: &Options, deadline: Option<Instant>, display: &Display) -> Result<End> {
+fn show(
+    links: &Links,
+    link: Link,
+    want: &mut Start,
+    deadline: Option<Instant>,
+    display: &Display,
+) -> Result<End> {
     let mut decoder = Decoder::new()?;
-    stream(session, o, deadline, |event| {
-        if let Event::Data(data) = event {
-            decoder.decode(data, |w, h, nv12| display.frame(w, h, nv12))?;
+    stream(links, link, want, deadline, |event| {
+        match event {
+            Event::Data(data) => decoder.decode(data, |w, h, nv12| display.frame(w, h, nv12))?,
+            Event::Lost => display.lost(),
+            Event::Tick(_) => {}
         }
         Ok(true)
     })

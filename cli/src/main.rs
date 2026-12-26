@@ -7,6 +7,9 @@ mod camera {
     }
 }
 
+mod link;
+mod pair;
+
 use std::error::Error;
 use std::fmt;
 use std::fs::File;
@@ -15,9 +18,12 @@ use std::net::SocketAddr;
 use std::process::{self, Child, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-use clampcam_core::adb::{Adb, DeviceState, Forward, Problem};
+use clampcam_core::adb::{Adb, DeviceState, Problem};
+use clampcam_core::identity::Store;
 use clampcam_core::message::{Command, Start};
-use clampcam_core::session::{CloseReason, ConnectError, Session, SessionEvent};
+use clampcam_core::session::{CloseReason, Session, SessionEvent};
+
+use link::{explain, CableWatch, Link, Links};
 
 const HELP: &str = "\
 Clampcam: Android 폰을 PC 카메라로 사용
@@ -25,14 +31,18 @@ Clampcam: Android 폰을 PC 카메라로 사용
 사용법:
   clampcam install          카메라를 Windows에 등록 (한 번만, 관리자 권한 필요)
   clampcam camera [옵션]    폰을 카메라로 사용. Zoom, OBS 등에서 Clampcam 선택
-  clampcam uninstall        등록 해제
-  clampcam devices          연결된 폰 목록
+  clampcam uninstall        카메라 등록 해제
+  clampcam pair             Wi-Fi로 쓸 폰을 QR 코드로 등록 (폰마다 한 번만)
+  clampcam unpair <이름>    폰 등록 해제
+  clampcam devices          연결했거나 등록한 폰 목록
   clampcam view [옵션]      ffplay 창으로 보기
   clampcam receive [옵션]   수신 상태만 표시하거나 저장
 
 옵션:
-  --serial <번호>     사용할 폰 (여러 대일 때)
-  --addr <주소:포트>  adb 없이 직접 접속 (테스트용)
+  --usb, --wifi       한 가지 방법으로만 연결. 기본값은 USB를 먼저 쓰고, 없으면 Wi-Fi
+  --serial <번호>     사용할 USB 폰 (여러 대일 때)
+  --addr <주소:포트>  pair에서는 폰을 자동으로 찾지 못할 때 폰에 표시된 주소.
+                      그 밖에는 adb 없이 직접 접속 (테스트용)
   --lens <번호>       기본값: 첫 번째 렌즈
   --size <가로x세로>  기본값: 1920x1080
   --fps <숫자>        기본값: 30
@@ -58,6 +68,8 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 struct Options {
     serial: Option<String>,
     addr: Option<SocketAddr>,
+    usb: bool,
+    wifi: bool,
     lens: Option<String>,
     size: (u32, u32),
     fps: u32,
@@ -71,6 +83,16 @@ impl Options {
     fn deadline(&self) -> Option<Instant> {
         self.seconds.map(|s| Instant::now() + Duration::from_secs(s))
     }
+
+    fn start(&self) -> Start {
+        Start {
+            lens: self.lens.clone().unwrap_or_default(),
+            width: self.size.0,
+            height: self.size.1,
+            fps: self.fps,
+            bitrate: (self.mbps * 1e6) as u32,
+        }
+    }
 }
 
 fn passed(deadline: Option<Instant>) -> bool {
@@ -82,6 +104,8 @@ enum Event<'a> {
     Data(&'a [u8]),
     /// 1초마다.
     Tick(&'a Session),
+    /// 끊겨서 다른 길을 찾는 중.
+    Lost,
 }
 
 /// 송출이 정상으로 끝난 까닭.
@@ -126,10 +150,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
-            if let Some(p) = e.downcast_ref::<Problem>() {
-                eprintln!("{}", p.action());
-            }
+            eprintln!("{}", explain(&*e));
             ExitCode::FAILURE
         }
     }
@@ -139,9 +160,12 @@ fn run() -> Result<()> {
     use lexopt::prelude::*;
     let mut args = lexopt::Parser::from_env();
     let mut command = None;
+    let mut name = None;
     let mut o = Options {
         serial: None,
         addr: None,
+        usb: false,
+        wifi: false,
         lens: None,
         size: (1920, 1080),
         fps: 30,
@@ -161,6 +185,8 @@ fn run() -> Result<()> {
             }
             Long("serial") => o.serial = Some(args.value()?.string()?),
             Long("addr") => o.addr = Some(args.value()?.parse()?),
+            Long("usb") => o.usb = true,
+            Long("wifi") => o.wifi = true,
             Long("lens") => o.lens = Some(args.value()?.string()?),
             Long("size") => o.size = args.value()?.parse_with(parse_size)?,
             Long("fps") => o.fps = args.value()?.parse()?,
@@ -168,11 +194,14 @@ fn run() -> Result<()> {
             Long("out") => o.out = Some(args.value()?.string()?),
             Long("seconds") => o.seconds = Some(args.value()?.parse()?),
             Value(v) if command.is_none() => command = Some(v.string()?),
+            Value(v) if name.is_none() && command.as_deref() == Some("unpair") => name = Some(v.string()?),
             _ => return Err(arg.unexpected().into()),
         }
     }
     match command.as_deref() {
         Some("devices") => devices(),
+        Some("pair") => pair::run(&o),
+        Some("unpair") => unpair(name.as_deref()),
         Some("receive") => receive(&o, false),
         Some("view") => receive(&o, true),
         Some(c @ ("install" | "camera" | "uninstall")) => camera::run(c, &o),
@@ -190,11 +219,35 @@ fn parse_size(s: &str) -> std::result::Result<(u32, u32), String> {
         .ok_or_else(|| "1920x1080 형식으로 입력하세요".into())
 }
 
+fn unpair(name: Option<&str>) -> Result<()> {
+    let store = Store::open()?;
+    let phones = store.phones()?;
+    let Some(phone) = phones.iter().find(|p| Some(p.name.as_str()) == name) else {
+        let names: Vec<_> = phones.iter().map(|p| p.name.as_str()).collect();
+        return Err(match names.as_slice() {
+            [] => "등록한 폰이 없습니다.".into(),
+            _ => format!("등록을 해제할 폰의 이름을 적으세요: {}", names.join(", ")).into(),
+        });
+    };
+    store.forget(phone.id)?;
+    eprintln!("{}의 등록을 해제했습니다.", phone.name);
+    Ok(())
+}
+
 fn devices() -> Result<()> {
-    let list = Adb::find()?.devices()?;
-    if list.is_empty() {
+    let phones = Store::open()?.phones()?;
+    let list = Adb::find().and_then(|adb| adb.devices());
+    if phones.is_empty() && list.as_ref().is_ok_and(Vec::is_empty) {
         return Err(Problem::NoDevice.into());
     }
+    for p in &phones {
+        println!("Wi-Fi\t{}\t등록됨", p.name);
+    }
+    let list = match list {
+        // adb 없이 Wi-Fi만 쓸 수도 있음.
+        Err(Problem::AdbMissing) if !phones.is_empty() => return Ok(()),
+        other => other?,
+    };
     for d in list {
         let state = match &d.state {
             DeviceState::Ready => "사용 가능",
@@ -209,7 +262,8 @@ fn devices() -> Result<()> {
 }
 
 fn receive(o: &Options, view: bool) -> Result<()> {
-    let link = open(o, true)?;
+    let links = Links::new(o)?;
+    let link = links.open(true)?;
     let mut player = view.then(|| Player::open(o.fps, &link.session.phone.name)).transpose()?;
     let mut out: Option<Box<dyn Write + '_>> = match (&mut player, o.out.as_deref()) {
         (Some(p), _) => p.0.stdin.take().map(|s| Box::new(s) as _),
@@ -217,14 +271,14 @@ fn receive(o: &Options, view: bool) -> Result<()> {
         (None, Some(path)) => Some(Box::new(File::create(path)?)),
         (None, None) => None,
     };
-    let end = stream(&link.session, o, o.deadline(), |event| {
+    let end = stream(&links, link, &mut o.start(), o.deadline(), |event| {
         match (event, &mut out) {
             (Event::Data(data), Some(out)) => match out.write_all(data).and_then(|()| out.flush()) {
                 // 재생 창을 닫은 경우.
                 Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(false),
                 other => other?,
             },
-            (Event::Data(_), None) => {}
+            (Event::Data(_), None) | (Event::Lost, _) => {}
             (Event::Tick(session), _) => print_summary(session),
         }
         Ok(true)
@@ -237,95 +291,55 @@ fn receive(o: &Options, view: bool) -> Result<()> {
     Ok(())
 }
 
-struct Link {
-    session: Session,
-    /// 연결하는 동안 유지해야 함.
-    _forward: Option<Forward>,
-}
-
-/// `open_app`이면 폰에서 앱이 닫혀 있을 때 직접 엶.
-fn open(o: &Options, open_app: bool) -> Result<Link> {
-    let (session, forward) = match o.addr {
-        Some(addr) => (connect(addr)?, None),
-        None => {
-            let adb = Adb::find()?;
-            let device = adb.choose(o.serial.as_deref())?;
-            let forward = adb.forward(&device.serial)?;
-            let session = match connect(forward.addr()) {
-                Err(ConnectError::AppNotOpen) if open_app => {
-                    eprintln!("{}에서 Clampcam을 여는 중", device.label());
-                    adb.open_app(&device.serial)?;
-                    retry(forward.addr(), Duration::from_secs(8))?
-                }
-                other => other?,
-            };
-            (session, Some(forward))
-        }
-    };
-    eprintln!("{}에 연결됨 (앱 {})", session.phone.name, session.phone.app);
-    Ok(Link { session, _forward: forward })
-}
-
-fn connect(addr: SocketAddr) -> std::result::Result<Session, ConnectError> {
-    Session::connect(addr, &pc_name(), Duration::from_secs(3))
-}
-
-fn retry(addr: SocketAddr, limit: Duration) -> std::result::Result<Session, ConnectError> {
-    let until = Instant::now() + limit;
-    loop {
-        match connect(addr) {
-            Err(ConnectError::AppNotOpen) if Instant::now() < until => {
-                std::thread::sleep(Duration::from_millis(250))
-            }
-            other => return other,
-        }
-    }
-}
-
-fn pc_name() -> String {
-    ["COMPUTERNAME", "HOSTNAME"]
-        .iter()
-        .find_map(|k| std::env::var(k).ok())
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_owned()))
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "PC".into())
-}
-
 /// 송출을 시작하고 받은 것을 `sink`에 넘김. `sink`가 `false`를 돌려주면 끝냄.
+///
+/// 케이블을 꽂거나 뽑아도 다른 길로 이어서 받음.
 fn stream(
-    session: &Session,
-    o: &Options,
+    links: &Links,
+    mut link: Link,
+    want: &mut Start,
     deadline: Option<Instant>,
     mut sink: impl FnMut(Event) -> Result<bool>,
 ) -> Result<End> {
-    let lenses = &session.phone.lenses;
-    let lens = match &o.lens {
-        Some(id) => lenses.iter().find(|l| &l.id == id),
-        None => lenses.first(),
-    }
-    .ok_or_else(|| {
-        let ids: Vec<_> = lenses.iter().map(|l| l.id.as_str()).collect();
-        Fatal(format!("사용할 수 있는 렌즈: {}", ids.join(", ")))
-    })?;
-    session.send(&Command::Start(Start {
-        lens: lens.id.clone(),
-        width: o.size.0,
-        height: o.size.1,
-        fps: o.fps,
-        bitrate: (o.mbps * 1e6) as u32,
-    }))?;
-
+    start(&link.session, want)?;
+    let mut cable = links.watch_cable(&link);
+    let mut next: Option<Link> = None;
     let mut tick = Instant::now();
     loop {
         if passed(deadline) {
-            session.send(&Command::Stop)?;
+            link.session.send(&Command::Stop)?;
             return Ok(End::Done);
         }
-        let go_on = match session.next(Duration::from_millis(200)) {
+        if let (None, Some(found)) = (&next, cable.as_ref().and_then(CableWatch::take)) {
+            // 폰은 새 연결이 시작을 요청하면 그쪽으로만 영상을 보냄.
+            next = start(&found.session, want).is_ok().then_some(found);
+        }
+        if let Some(found) = next.take() {
+            match found.session.next(Duration::from_millis(2)) {
+                Some(SessionEvent::VideoConfig(config)) => {
+                    link = found;
+                    link.announce();
+                    cable = None;
+                    if !sink(Event::Data(&config))? {
+                        return Ok(End::Done);
+                    }
+                }
+                Some(SessionEvent::Closed(_)) => {
+                    // 넘어가지 못했으므로 쓰던 연결로 다시 받음.
+                    start(&link.session, want)?;
+                    cable = links.watch_cable(&link);
+                }
+                _ => next = Some(found),
+            }
+        }
+        let wait = Duration::from_millis(if next.is_some() { 5 } else { 200 });
+        let go_on = match link.session.next(wait) {
             Some(SessionEvent::Video(v)) => sink(Event::Data(&v.data))?,
             Some(SessionEvent::VideoConfig(c)) => sink(Event::Data(&c))?,
             Some(SessionEvent::State(s)) => match (s.streaming, s.reason) {
                 (true, _) => {
+                    // 폰에서 렌즈를 바꿨으면 다시 연결할 때도 그 렌즈를 씀.
+                    want.lens = s.lens;
                     eprintln!("송출 중: {}×{}, {}fps", s.width, s.height, s.fps);
                     true
                 }
@@ -333,11 +347,24 @@ fn stream(
                 (false, Some(r)) => return Err(stop_reason(&r).into()),
                 (false, None) => true,
             },
-            Some(SessionEvent::Closed(CloseReason::Local | CloseReason::Phone)) => return Ok(End::Phone),
-            Some(SessionEvent::Closed(CloseReason::Lost(why))) => {
-                return Err(format!("연결이 끊겼습니다: {why}").into())
+            Some(SessionEvent::Closed(why)) => {
+                sink(Event::Lost)?;
+                // 이미 시작을 요청해 둔 연결이 있으면 그대로 씀.
+                let other = match next.take() {
+                    Some(found) => Some(found),
+                    None => links.reopen(&link.session).filter(|l| start(&l.session, want).is_ok()),
+                };
+                match (other, why) {
+                    (Some(other), _) => {
+                        link = other;
+                        cable = links.watch_cable(&link);
+                        true
+                    }
+                    (None, CloseReason::Local | CloseReason::Phone) => return Ok(End::Phone),
+                    (None, CloseReason::Lost(why)) => return Err(format!("연결이 끊겼습니다: {why}").into()),
+                    (None, CloseReason::PhoneError(e)) => return Err(e.message.into()),
+                }
             }
-            Some(SessionEvent::Closed(CloseReason::PhoneError(e))) => return Err(e.message.into()),
             None => true,
         };
         if !go_on {
@@ -345,9 +372,20 @@ fn stream(
         }
         if tick.elapsed() >= Duration::from_secs(1) {
             tick = Instant::now();
-            sink(Event::Tick(session))?;
+            sink(Event::Tick(&link.session))?;
         }
     }
+}
+
+fn start(session: &Session, want: &mut Start) -> Result<()> {
+    let lenses = &session.phone.lenses;
+    let lens = if want.lens.is_empty() { lenses.first() } else { lenses.iter().find(|l| l.id == want.lens) };
+    let lens = lens.ok_or_else(|| {
+        let ids: Vec<_> = lenses.iter().map(|l| l.id.as_str()).collect();
+        Fatal(format!("사용할 수 있는 렌즈: {}", ids.join(", ")))
+    })?;
+    want.lens = lens.id.clone();
+    Ok(session.send(&Command::Start(want.clone()))?)
 }
 
 fn print_summary(session: &Session) {

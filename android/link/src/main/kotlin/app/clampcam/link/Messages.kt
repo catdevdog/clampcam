@@ -14,7 +14,16 @@ val LinkJson = Json {
 }
 
 @Serializable
-data class PcHello(val protocol: Int, val role: String, val name: String, val app: String)
+data class PcHello(
+    val protocol: Int,
+    val role: String,
+    val name: String,
+    val app: String,
+    /** 인증서의 지문. 경로가 바뀌어도 같은 PC인지 알아보는 데 씀. */
+    val id: String? = null,
+    /** 등록만 하고 끊음. */
+    val pair: Boolean? = null,
+)
 
 @Serializable
 data class PhoneHello(
@@ -23,6 +32,10 @@ data class PhoneHello(
     val name: String,
     val app: String,
     val lenses: List<Lens>,
+    /** 인증서의 지문. */
+    val id: String? = null,
+    /** QR 코드를 본 폰이라는 증거. 등록할 때만 보냄. */
+    val proof: String? = null,
 )
 
 @Serializable

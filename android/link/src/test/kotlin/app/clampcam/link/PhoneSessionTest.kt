@@ -18,6 +18,7 @@ import kotlin.test.assertTrue
 class PhoneSessionTest {
     private val calls = LinkedBlockingQueue<Any>()
     private var sink: VideoSink? = null
+    private var shown: LinkInfo? = null
 
     private val camera = object : Camera {
         override fun start(request: Command.Start, sink: VideoSink) {
@@ -48,7 +49,7 @@ class PhoneSessionTest {
     private val states = LinkedBlockingQueue<Event.State>()
     private val pc: Socket
     private val phone: Socket
-    private val session: PhoneSession
+    private val hub: PhoneHub
     private val runner: Thread
 
     init {
@@ -57,22 +58,23 @@ class PhoneSessionTest {
             phone = it.accept()
         }
         pc.soTimeout = 3000
-        session = PhoneSession(
-            phone.getInputStream(),
-            phone.getOutputStream(),
-            PhoneHello(name = "폰", app = "1", lenses = listOf(back, front)),
+        hub = PhoneHub(
             camera,
-            { 7 },
-            object : PhoneSession.Listener {
-                override fun onConnected(pcName: String) {
-                    calls += "connected $pcName"
+            object : PhoneHub.Listener {
+                override fun onLink(link: LinkInfo?) {
+                    if (link != null && link != shown) calls += link
+                    shown = link
                 }
 
                 override fun onState(state: Event.State) {
                     states += state
                 }
             },
-            phone::close,
+            graceMs = 100,
+        )
+        val hello = PhoneHello(name = "폰", app = "1", lenses = listOf(back, front))
+        val session = PhoneSession(
+            phone.getInputStream(), phone.getOutputStream(), hello, Route.USB, hub, { 7 }, disconnect = phone::close,
         )
         runner = thread { session.run() }
     }
@@ -97,7 +99,7 @@ class PhoneSessionTest {
     private fun connect() {
         send(Kind.HELLO, """{"protocol":1,"role":"pc","name":"PC","app":"1"}""")
         assertEquals(Kind.HELLO, receive()?.kind)
-        assertEquals("connected PC", call())
+        assertEquals(LinkInfo("PC", Route.USB), call())
     }
 
     private fun startCamera() {
@@ -138,19 +140,19 @@ class PhoneSessionTest {
     fun changesMadeOnThePhoneReachThePc() {
         connect()
         startCamera()
-        session.setZoomFromPhone(2f)
+        hub.setZoomFromPhone(2f)
         assertEquals(Command.Set(zoom = 2f), call())
         assertEquals(2f, state().zoom)
 
         // 전면은 30fps까지만 지원하지만, 돌아올 때를 위해 PC가 요청한 60을 유지함.
-        session.switchLens(front)
+        hub.switchLens(front)
         assertEquals(Command.Start("front", 1280, 720, 60, 8_000_000), call())
         assertEquals("front", state().lens)
-        session.switchLens(back)
+        hub.switchLens(back)
         assertEquals(Command.Start("back", 1280, 720, 60, 8_000_000), call())
         assertEquals("back", state().lens)
 
-        session.stopFromPhone()
+        hub.stopFromPhone()
         assertEquals("stop", call())
         assertEquals(StopReason.STOPPED_ON_PHONE, state().reason)
     }
@@ -173,6 +175,6 @@ class PhoneSessionTest {
         pc.close()
         runner.join(3000)
         assertFalse(runner.isAlive)
-        assertTrue("stop" in calls)
+        assertEquals("stop", generateSequence(::call).first { it is String })
     }
 }

@@ -1,0 +1,35 @@
+name: 실험
+on:
+  push:
+    branches: [claude/wifi]
+permissions:
+  contents: read
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - run: ./gradlew :fakephone:installDist
+        working-directory: android
+      - uses: actions/upload-artifact@v7
+        with: { name: fakephone, path: android/fakephone/build/install/fakephone, retention-days: 1 }
+  wifi:
+    needs: phone
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, windows-11-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env: { PYTHONUTF8: 1 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/download-artifact@v8
+        with: { name: fakephone, path: android/fakephone/build/install/fakephone }
+      - run: choco install ffmpeg --no-progress -y
+      - run: cargo test --locked -p clampcam-core
+      - run: cargo build --locked --release
+      - run: python scripts/wifi.py target/release/clampcam.exe

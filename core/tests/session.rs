@@ -5,6 +5,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use clampcam_core::frame::{kind, read_frame, write_frame, Frame, FLAG_KEYFRAME};
+use clampcam_core::identity::Identity;
 use clampcam_core::message::*;
 use clampcam_core::session::*;
 
@@ -17,7 +18,8 @@ fn phone(script: impl FnOnce(TcpStream) + Send + 'static) -> (SocketAddr, JoinHa
 }
 
 fn connect(addr: SocketAddr) -> Result<Session, ConnectError> {
-    Session::connect(addr, "테스트 PC", Duration::from_millis(500))
+    let pc = Pc { name: "테스트 PC".into(), identity: Identity::create() };
+    Session::connect(Path::Cable(addr), &pc, Duration::from_millis(500))
 }
 
 fn say(s: &mut TcpStream, kind: u8, body: &str) {

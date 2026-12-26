@@ -16,4 +16,7 @@ kotlin {
 
 application { mainClass = "app.clampcam.fakephone.MainKt" }
 
-dependencies { implementation(project(":link")) }
+dependencies {
+    implementation(project(":link"))
+    implementation(libs.jmdns)
+}

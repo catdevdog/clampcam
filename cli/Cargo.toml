@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 clampcam-core = { path = "../core" }
 lexopt = "0.3"
+qrcode = { version = "0.15.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 clampcam-vcam = { path = "../vcam" }

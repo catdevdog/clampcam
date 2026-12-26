@@ -56,6 +56,18 @@ class VectorsTest {
     }
 
     @Test
+    fun pairingCode() {
+        val v = vectors.getValue("pairing").jsonObject
+        val code = PairingCode.parse(v.text("qr"))!!
+        assertEquals(v.text("pc_id"), code.pcId)
+        assertEquals(v.text("hint"), code.hint)
+        assertEquals(v.text("proof"), code.proof(v.text("phone_id")))
+        for (other in listOf("https://example.com", "clampcam:1:", "clampcam:1:AAAA", "clampcam:1:한글", "clampcam:2:AAAA")) {
+            assertNull(PairingCode.parse(other), other)
+        }
+    }
+
+    @Test
     fun brokenInput() {
         assertNull(ByteArrayInputStream(byteArrayOf()).readFrame())
         assertFailsWith<IOException> { ByteArrayInputStream(byteArrayOf(1, 0, 0)).readFrame() }

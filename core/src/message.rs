@@ -2,12 +2,20 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::identity::Id;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PcHello {
     pub protocol: u32,
     pub role: String,
     pub name: String,
     pub app: String,
+    /// 인증서의 지문. 경로가 바뀌어도 폰이 같은 PC인지 알아봄.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Id>,
+    /// 등록만 하고 끊음.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pair: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -17,6 +25,12 @@ pub struct PhoneHello {
     pub name: String,
     pub app: String,
     pub lenses: Vec<Lens>,
+    /// 인증서의 지문.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Id>,
+    /// QR 코드를 본 폰이라는 증거. 등록할 때만 옴.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

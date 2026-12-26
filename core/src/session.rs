@@ -2,16 +2,21 @@
 
 use std::fmt;
 use std::io;
-use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustls::{CertificateError, Error as TlsError};
+
 use crate::frame::{kind, read_frame, split_u64, write_frame, Frame, FrameError};
+use crate::identity::{Id, Identity, Phone};
 use crate::message::{Command, ErrorMessage, Event, PcHello, PhoneHello, State};
+use crate::pair::PairingCode;
 use crate::stats::{ClockOffset, Summary, VideoStats};
+use crate::stream::{tls_error, Stream};
 use crate::PROTOCOL_VERSION;
 
 /// 이 시간 동안 아무것도 받지 못하면 끊긴 것으로 처리.
@@ -22,8 +27,14 @@ const EVENT_BUFFER: usize = 2;
 
 #[derive(Debug)]
 pub enum ConnectError {
-    /// 접속 직후 닫힘. ADB 경로에서는 폰 앱이 열려 있지 않다는 뜻.
+    /// 접속이 거부되거나 직후에 닫힘. 폰 앱이 열려 있지 않다는 뜻.
     AppNotOpen,
+    /// 폰이 이 PC를 모름.
+    NotRegistered,
+    /// 그 주소에 다른 폰이 있음.
+    WrongPhone,
+    /// 폰이 다른 PC에 연결되어 있음.
+    Busy,
     /// 폰이 응답하지 않음.
     NoAnswer,
     VersionMismatch { phone: Option<u32> },
@@ -37,6 +48,9 @@ impl fmt::Display for ConnectError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ConnectError::AppNotOpen => write!(f, "폰에서 Clampcam이 열려 있지 않습니다."),
+            ConnectError::NotRegistered => write!(f, "폰에 이 PC가 등록되어 있지 않습니다."),
+            ConnectError::WrongPhone => write!(f, "그 주소에 있는 것은 등록한 폰이 아닙니다."),
+            ConnectError::Busy => write!(f, "폰이 다른 PC에 연결되어 있습니다."),
             ConnectError::NoAnswer => write!(f, "폰이 응답하지 않습니다."),
             ConnectError::VersionMismatch { .. } => {
                 write!(f, "폰 앱과 PC 앱의 버전이 맞지 않습니다. 둘 다 업데이트하세요.")
@@ -86,7 +100,9 @@ struct Measurements {
 }
 
 struct Shared {
-    writer: Mutex<TcpStream>,
+    writer: Mutex<Stream>,
+    /// 쓰기 잠금 없이 끊을 때 씀.
+    stream: Stream,
     measure: Mutex<Measurements>,
     closing: AtomicBool,
     start: Instant,
@@ -102,25 +118,73 @@ impl Shared {
     }
 }
 
+/// 폰까지 가는 길.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Path {
+    /// `adb`가 이미 폰의 허락을 받은 케이블 연결.
+    Cable(SocketAddr),
+    /// 같은 네트워크. 등록한 폰인지 확인함.
+    Network(SocketAddr, Id),
+}
+
+/// 폰에 알리는 이 PC의 정보.
+pub struct Pc {
+    pub name: String,
+    pub identity: Identity,
+}
+
+impl Pc {
+    fn hello(&self, pair: bool) -> PcHello {
+        PcHello {
+            protocol: PROTOCOL_VERSION,
+            role: "pc".into(),
+            name: self.name.clone(),
+            app: env!("CARGO_PKG_VERSION").into(),
+            id: Some(self.identity.id),
+            pair,
+        }
+    }
+}
+
+/// QR 코드를 본 폰이면 등록할 정보를 돌려줌. 아직 안 봤으면 `None`.
+pub fn pair(pc: &Pc, addr: SocketAddr, code: &PairingCode, timeout: Duration) -> Result<Option<Phone>, ConnectError> {
+    let socket = dial(addr, timeout)?;
+    let (mut stream, id) = Stream::secure(socket, &pc.identity, None).map_err(secure_error)?;
+    let phone = match handshake(&mut stream, &pc.hello(true), true) {
+        Err(ConnectError::NotRegistered) => return Ok(None),
+        other => other?,
+    };
+    stream.close();
+    let seen = phone.proof.is_some_and(|proof| code.verify(id, &proof));
+    Ok(seen.then_some(Phone { id, name: phone.name, addr: Some(addr) }))
+}
+
 pub struct Session {
     pub phone: PhoneHello,
+    pub path: Path,
     shared: Arc<Shared>,
     events: Receiver<SessionEvent>,
 }
 
 impl Session {
-    pub fn connect(addr: SocketAddr, pc_name: &str, timeout: Duration) -> Result<Session, ConnectError> {
-        let stream = TcpStream::connect_timeout(&addr, timeout).map_err(ConnectError::Io)?;
-        stream.set_nodelay(true).map_err(ConnectError::Io)?;
-        stream.set_read_timeout(Some(timeout)).map_err(ConnectError::Io)?;
-        stream.set_write_timeout(Some(SILENCE_LIMIT)).map_err(ConnectError::Io)?;
+    pub fn connect(path: Path, pc: &Pc, timeout: Duration) -> Result<Session, ConnectError> {
+        let (mut stream, secure) = match path {
+            Path::Cable(addr) => (Stream::plain(dial(addr, timeout)?), false),
+            Path::Network(addr, id) => {
+                (Stream::secure(dial(addr, timeout)?, &pc.identity, Some(id)).map_err(secure_error)?.0, true)
+            }
+        };
+        let mut phone = handshake(&mut stream, &pc.hello(false), secure)?;
+        if let Path::Network(_, id) = path {
+            // 폰이 적어 보낸 값보다 연결에서 직접 확인한 값을 믿음.
+            phone.id = Some(id);
+        }
 
-        let phone = handshake(&stream, pc_name)?;
-
-        stream.set_read_timeout(Some(SILENCE_LIMIT)).map_err(ConnectError::Io)?;
-        let reader = stream.try_clone().map_err(ConnectError::Io)?;
+        stream.socket().set_read_timeout(Some(SILENCE_LIMIT)).map_err(ConnectError::Io)?;
+        let reader = stream.clone();
         let shared = Arc::new(Shared {
-            writer: Mutex::new(stream),
+            writer: Mutex::new(stream.clone()),
+            stream,
             measure: Mutex::default(),
             closing: AtomicBool::new(false),
             start: Instant::now(),
@@ -145,7 +209,7 @@ impl Session {
                 }
             }
         });
-        Ok(Session { phone, shared, events })
+        Ok(Session { phone, path, shared, events })
     }
 
     pub fn send(&self, command: &Command) -> Result<(), FrameError> {
@@ -184,10 +248,7 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.shared.closing.store(true, Ordering::Relaxed);
-        // 쓰기 잠금을 기다리지 않도록 잠겨 있으면 건너뜀. 이때는 읽기 스레드가 시간 초과로 끝남.
-        if let Ok(w) = self.shared.writer.try_lock() {
-            let _ = w.shutdown(Shutdown::Both);
-        }
+        self.shared.stream.close();
     }
 }
 
@@ -200,24 +261,48 @@ fn is_closed(e: &io::Error) -> bool {
     matches!(e.kind(), ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof)
 }
 
-fn handshake(mut stream: &TcpStream, pc_name: &str) -> Result<PhoneHello, ConnectError> {
+fn dial(addr: SocketAddr, timeout: Duration) -> Result<TcpStream, ConnectError> {
+    let socket = TcpStream::connect_timeout(&addr, timeout).map_err(|e| match e.kind() {
+        io::ErrorKind::ConnectionRefused => ConnectError::AppNotOpen,
+        _ if is_timeout(&e) => ConnectError::NoAnswer,
+        _ => ConnectError::Io(e),
+    })?;
+    let ready = || {
+        socket.set_nodelay(true)?;
+        socket.set_read_timeout(Some(timeout))?;
+        socket.set_write_timeout(Some(SILENCE_LIMIT))
+    };
+    ready().map_err(ConnectError::Io)?;
+    Ok(socket)
+}
+
+/// TLS로 서로 확인하는 동안 생긴 오류.
+fn secure_error(e: io::Error) -> ConnectError {
+    match tls_error(&e) {
+        Some(TlsError::InvalidCertificate(CertificateError::ApplicationVerificationFailure)) => ConnectError::WrongPhone,
+        Some(TlsError::AlertReceived(_)) => ConnectError::NotRegistered,
+        Some(e) => ConnectError::BadData(e.to_string()),
+        None if is_timeout(&e) => ConnectError::NoAnswer,
+        None if is_closed(&e) => ConnectError::NotRegistered,
+        None => ConnectError::Io(e),
+    }
+}
+
+fn handshake(stream: &mut Stream, hello: &PcHello, secure: bool) -> Result<PhoneHello, ConnectError> {
+    // TLS 1.3에서는 폰이 이 PC를 거부했는지를 첫 대답에서야 알 수 있음.
+    let closed = || if secure { ConnectError::NotRegistered } else { ConnectError::AppNotOpen };
     let to_error = |e: FrameError| match e {
         FrameError::Io(e) if is_timeout(&e) => ConnectError::NoAnswer,
-        FrameError::Io(e) if is_closed(&e) => ConnectError::AppNotOpen,
+        FrameError::Io(e) if is_closed(&e) => closed(),
+        FrameError::Io(e) if secure => secure_error(e),
         FrameError::Io(e) => ConnectError::Io(e),
         e => ConnectError::BadData(e.to_string()),
     };
-    let hello = PcHello {
-        protocol: PROTOCOL_VERSION,
-        role: "pc".into(),
-        name: pc_name.into(),
-        app: env!("CARGO_PKG_VERSION").into(),
-    };
-    let body = serde_json::to_vec(&hello).expect("HELLO는 항상 JSON으로 바뀜");
-    write_frame(&mut stream, &Frame::new(kind::HELLO, body)).map_err(to_error)?;
+    let body = serde_json::to_vec(hello).expect("HELLO는 항상 JSON으로 바뀜");
+    write_frame(stream, &Frame::new(kind::HELLO, body)).map_err(to_error)?;
 
     loop {
-        let frame = read_frame(&mut stream).map_err(to_error)?.ok_or(ConnectError::AppNotOpen)?;
+        let frame = read_frame(stream).map_err(to_error)?.ok_or_else(closed)?;
         match frame.kind {
             kind::HELLO => {
                 // 다른 버전은 나머지 필드가 다를 수 있으므로 버전부터 확인.
@@ -234,6 +319,7 @@ fn handshake(mut stream: &TcpStream, pc_name: &str) -> Result<PhoneHello, Connec
                     .map_err(|e| ConnectError::BadData(e.to_string()))?;
                 return Err(match e.code.as_str() {
                     "version" => ConnectError::VersionMismatch { phone: None },
+                    "busy" => ConnectError::Busy,
                     _ => ConnectError::Rejected(e),
                 });
             }
@@ -249,7 +335,7 @@ fn ping(shared: &Shared) -> bool {
     shared.send(&Frame::new(kind::PING, shared.now_us().to_be_bytes().to_vec())).is_ok()
 }
 
-fn read_loop(mut stream: TcpStream, shared: &Shared, tx: &SyncSender<SessionEvent>) {
+fn read_loop(mut stream: Stream, shared: &Shared, tx: &SyncSender<SessionEvent>) {
     let reason = loop {
         let frame = match read_frame(&mut stream) {
             Ok(Some(f)) => f,
@@ -270,7 +356,7 @@ fn read_loop(mut stream: TcpStream, shared: &Shared, tx: &SyncSender<SessionEven
         }
     };
     shared.closing.store(true, Ordering::Relaxed);
-    let _ = stream.shutdown(Shutdown::Both);
+    stream.close();
     let _ = tx.send(SessionEvent::Closed(reason));
 }
 
