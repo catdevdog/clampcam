@@ -3,6 +3,7 @@ package app.clampcam.link
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
+import com.google.zxing.LuminanceSource
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
@@ -59,9 +60,26 @@ class QrReader {
 
     /** @param stride 한 줄의 바이트 수. */
     fun read(luma: ByteArray, stride: Int, width: Int, height: Int): String? {
-        val source = PlanarYUVLuminanceSource(luma, stride, height, 0, 0, width, height, false)
-        // 터미널 색에 따라 밝고 어두움이 뒤집힐 수 있음.
-        return find(BinaryBitmap(HybridBinarizer(source))) ?: find(BinaryBitmap(HybridBinarizer(source.invert())))
+        // ZXing은 코드가 화면을 가득 채우면 원본 크기에서 자주 못 읽고, 작게 보이면 줄인 크기에서 못 읽음.
+        return read(half(luma, stride, width, height))
+            ?: read(PlanarYUVLuminanceSource(luma, stride, height, 0, 0, width, height, false))
+    }
+
+    // 터미널 색에 따라 밝고 어두움이 뒤집힐 수 있음.
+    private fun read(source: LuminanceSource): String? =
+        find(BinaryBitmap(HybridBinarizer(source))) ?: find(BinaryBitmap(HybridBinarizer(source.invert())))
+
+    private fun half(luma: ByteArray, stride: Int, width: Int, height: Int): LuminanceSource {
+        val w = width / 2
+        val h = height / 2
+        val out = ByteArray(w * h)
+        for (y in 0 until h) for (x in 0 until w) {
+            val i = 2 * (y * stride + x)
+            val sum = (luma[i].toInt() and 255) + (luma[i + 1].toInt() and 255) +
+                (luma[i + stride].toInt() and 255) + (luma[i + stride + 1].toInt() and 255)
+            out[y * w + x] = (sum / 4).toByte()
+        }
+        return PlanarYUVLuminanceSource(out, w, h, 0, 0, w, h, false)
     }
 
     private fun find(image: BinaryBitmap): String? = try {
