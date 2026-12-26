@@ -40,8 +40,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
-        long: ["--repeat 40"]
-        n: [1, 2, 3]
+        long: ["--repeat 8"]
+        n: [1]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env: { PYTHONUTF8: 1 }

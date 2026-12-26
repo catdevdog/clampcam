@@ -36,7 +36,8 @@ mod imp {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
             MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
             println!("비트 수: {}", usize::BITS);
-            println!("DirectShow 목록: {}", direct_show()?.join(", "));
+            let (began, list) = (Instant::now(), direct_show()?);
+            println!("DirectShow 목록: {} ({}ms)", list.join(", "), began.elapsed().as_millis());
             let reader = open(width, height, fps, args.get(5).is_some())?;
             let mut first = None;
             let began = Instant::now();
@@ -96,7 +97,9 @@ mod imp {
         let a = a.unwrap();
         a.SetGUID(&MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID)?;
         let (mut list, mut count) = (std::ptr::null_mut(), 0);
+        let began = Instant::now();
         MFEnumDeviceSources(&a, &mut list, &mut count)?;
+        let enumerated = began.elapsed().as_millis();
         let devices: Vec<IMFActivate> =
             (0..count as usize).filter_map(|i| std::ptr::replace(list.add(i), None)).collect();
         let name = |d: &IMFActivate| {
@@ -105,6 +108,7 @@ mod imp {
             text.to_string().unwrap()
         };
         println!("Media Foundation 목록: {}", devices.iter().map(name).collect::<Vec<_>>().join(", "));
+        let began = Instant::now();
         let Some(device) = devices.iter().find(|d| name(d).starts_with("Clampcam")) else {
             println!("Clampcam이 없음");
             std::process::exit(1);
@@ -114,7 +118,9 @@ mod imp {
             const SHARE_MODE: windows::core::GUID = windows::core::GUID::from_u128(0x44d1a9bc_2999_4238_ae43_0730ceb2ab1b);
             device.SetUINT32(&SHARE_MODE, 1)?;
         }
-        let reader = MFCreateSourceReaderFromMediaSource(&device.ActivateObject::<IMFMediaSource>()?, None)?;
+        let source = device.ActivateObject::<IMFMediaSource>()?;
+        println!("목록 읽기 {enumerated}ms, 열기 {}ms", began.elapsed().as_millis());
+        let reader = MFCreateSourceReaderFromMediaSource(&source, None)?;
         let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
         let (mut seen, mut wanted) = (vec![], None);
         for i in 0.. {

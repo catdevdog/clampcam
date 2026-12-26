@@ -19,7 +19,7 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
-from interop import PHONE
+from interop import PHONE, Pauses
 
 WIDTH, HEIGHT, FPS, LOOP = 1920, 1080, 30, 180
 # 아래쪽 네 칸의 (Y, U, V).
@@ -52,26 +52,6 @@ def make_video(path: Path) -> None:
     p.stdin.close()
     if p.wait():
         sys.exit("시험 영상을 만들 수 없음")
-
-
-class Pauses:
-    """시험 머신 자체가 멈춘 시간. 가상 머신은 가끔 통째로 멈춤."""
-
-    def __init__(self) -> None:
-        self.found: list[tuple[float, float]] = []
-        threading.Thread(target=self.watch, daemon=True).start()
-
-    def watch(self) -> None:
-        last = time.perf_counter()
-        while True:
-            time.sleep(0.01)
-            now = time.perf_counter()
-            if now - last > 0.06:
-                self.found.append((last, now))
-            last = now
-
-    def within(self, start: float, end: float) -> float:
-        return sum(b - a for a, b in self.found if a < end and b > start)
 
 
 class Process:
@@ -256,6 +236,8 @@ def reopen(command: list, captures: list[str], times: int, tmp: Path) -> None:
         capture = Capture(captures[i // 2 % len(captures)], (1920, 1080), 30, 1, tmp)
         code = capture.process.finish(20)
         good += code == 0
+        if i < 6:
+            print("     ", " / ".join(l for l in capture.process.lines if "ms" in l), flush=True)
         if code:
             print(f"      {i + 1}번째 실패 ({time.perf_counter():.1f}초):", " / ".join(capture.process.lines), flush=True)
         camera.kill()

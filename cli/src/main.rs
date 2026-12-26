@@ -63,13 +63,18 @@ struct Options {
     fps: u32,
     mbps: f32,
     out: Option<String>,
-    until: Option<Instant>,
+    seconds: Option<u64>,
 }
 
 impl Options {
-    fn over(&self) -> bool {
-        self.until.is_some_and(|t| Instant::now() >= t)
+    /// 지금부터 세어 끝낼 시각.
+    fn deadline(&self) -> Option<Instant> {
+        self.seconds.map(|s| Instant::now() + Duration::from_secs(s))
     }
+}
+
+fn passed(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|t| Instant::now() >= t)
 }
 
 enum Event<'a> {
@@ -142,7 +147,7 @@ fn run() -> Result<()> {
         fps: 30,
         mbps: 8.0,
         out: None,
-        until: None,
+        seconds: None,
     };
     while let Some(arg) = args.next()? {
         match arg {
@@ -161,7 +166,7 @@ fn run() -> Result<()> {
             Long("fps") => o.fps = args.value()?.parse()?,
             Long("bitrate") => o.mbps = args.value()?.parse()?,
             Long("out") => o.out = Some(args.value()?.string()?),
-            Long("seconds") => o.until = Some(Instant::now() + Duration::from_secs(args.value()?.parse()?)),
+            Long("seconds") => o.seconds = Some(args.value()?.parse()?),
             Value(v) if command.is_none() => command = Some(v.string()?),
             _ => return Err(arg.unexpected().into()),
         }
@@ -212,7 +217,7 @@ fn receive(o: &Options, view: bool) -> Result<()> {
         (None, Some(path)) => Some(Box::new(File::create(path)?)),
         (None, None) => None,
     };
-    let end = stream(&link.session, o, |event| {
+    let end = stream(&link.session, o, o.deadline(), |event| {
         match (event, &mut out) {
             (Event::Data(data), Some(out)) => match out.write_all(data).and_then(|()| out.flush()) {
                 // 재생 창을 닫은 경우.
@@ -287,7 +292,12 @@ fn pc_name() -> String {
 }
 
 /// 송출을 시작하고 받은 것을 `sink`에 넘김. `sink`가 `false`를 돌려주면 끝냄.
-fn stream(session: &Session, o: &Options, mut sink: impl FnMut(Event) -> Result<bool>) -> Result<End> {
+fn stream(
+    session: &Session,
+    o: &Options,
+    deadline: Option<Instant>,
+    mut sink: impl FnMut(Event) -> Result<bool>,
+) -> Result<End> {
     let lenses = &session.phone.lenses;
     let lens = match &o.lens {
         Some(id) => lenses.iter().find(|l| &l.id == id),
@@ -307,7 +317,7 @@ fn stream(session: &Session, o: &Options, mut sink: impl FnMut(Event) -> Result<
 
     let mut tick = Instant::now();
     loop {
-        if o.over() {
+        if passed(deadline) {
             session.send(&Command::Stop)?;
             return Ok(End::Done);
         }
