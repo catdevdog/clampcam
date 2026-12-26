@@ -91,7 +91,10 @@ fn camera(o: &Options) -> Result<()> {
             last_problem.clear();
             show(&link.session, o, deadline, &display)
         });
-        display.lost();
+        match result {
+            Ok(End::Stopped) => display.stopped(),
+            _ => display.lost(),
+        }
         let problem = match result {
             Ok(End::Done) => return Ok(()),
             Ok(End::Stopped) => {

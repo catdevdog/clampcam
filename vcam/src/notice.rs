@@ -12,6 +12,7 @@ const TEXT: u32 = 158;
 pub enum Notice {
     Waiting,
     Reconnecting,
+    Stopped,
 }
 
 /// `(가로, 세로, NV12)`.
@@ -19,6 +20,7 @@ pub fn draw(notice: Notice) -> (u32, u32, Vec<u8>) {
     let (w, h, text) = parse(match notice {
         Notice::Waiting => include_bytes!("../assets/waiting.pgm"),
         Notice::Reconnecting => include_bytes!("../assets/reconnecting.pgm"),
+        Notice::Stopped => include_bytes!("../assets/stopped.pgm"),
     });
     let mut out = vec![128; nv12_len(WIDTH as u32, HEIGHT as u32)];
     out[..WIDTH * HEIGHT].fill(DARK);
@@ -48,7 +50,7 @@ mod tests {
 
     #[test]
     fn text_is_in_the_middle() {
-        for notice in [Notice::Waiting, Notice::Reconnecting] {
+        for notice in [Notice::Waiting, Notice::Reconnecting, Notice::Stopped] {
             let (w, h, nv12) = draw(notice);
             assert_eq!(nv12.len(), nv12_len(w, h));
             let lit: Vec<_> = (0..WIDTH * HEIGHT).filter(|&i| nv12[i] > 100).map(|i| (i % WIDTH, i / WIDTH)).collect();

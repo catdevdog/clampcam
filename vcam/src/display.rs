@@ -44,6 +44,13 @@ impl Display {
             inner.notice = Some((Notice::Reconnecting, Instant::now() + HOLD));
         }
     }
+
+    /// 사용자가 폰에서 중지함. 마지막 화면을 남기지 않고 바로 바꿈.
+    pub fn stopped(&self) {
+        let mut inner = self.0.lock().unwrap();
+        inner.notice = Some((Notice::Stopped, Instant::now()));
+        inner.shown = false;
+    }
 }
 
 fn watch(inner: Weak<Mutex<Inner>>, owner: Owner) {

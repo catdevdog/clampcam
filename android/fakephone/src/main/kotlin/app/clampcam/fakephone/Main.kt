@@ -17,6 +17,7 @@ import kotlin.concurrent.thread
  * 실제 폰 없이 PC 쪽을 시험하는 모의 폰. 연결 코드는 Android 앱과 같음.
  *
  * 사용법: `fakephone <파일.h264> <포트>`. 파일은 AUD가 포함된 Annex B여야 함.
+ * 실행 중에 `stop`을 입력하면 사용자가 폰에서 중지한 것처럼 동작함.
  */
 fun main(args: Array<String>) {
     val camera = FileCamera(File(args[0]).readBytes())
@@ -31,18 +32,26 @@ fun main(args: Array<String>) {
     }
     ServerSocket(args[1].toInt(), 1, InetAddress.getLoopbackAddress()).use { server ->
         println("대기 중: ${server.localPort}")
+        thread(isDaemon = true) {
+            generateSequence(::readLine).filter { it == "stop" }.forEach { _ -> session?.stopFromPhone() }
+        }
         while (true) {
             server.accept().use { socket ->
                 socket.tcpNoDelay = true
                 socket.soTimeout = 5000
-                PhoneSession(
+                val current = PhoneSession(
                     socket.getInputStream(), socket.getOutputStream(), hello, camera, ::nowUs, listener, socket::close,
-                ).run()
+                )
+                session = current
+                current.run()
                 println("연결 끝남. 키프레임 요청 ${camera.keyframeRequests}회, 최저 ${camera.lowestBitrate}bps")
             }
         }
     }
 }
+
+@Volatile
+private var session: PhoneSession? = null
 
 private fun nowUs() = System.nanoTime() / 1000
 

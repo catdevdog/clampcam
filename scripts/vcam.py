@@ -10,6 +10,7 @@
 import ctypes
 import itertools
 import msvcrt
+import os
 import re
 import subprocess
 import sys
@@ -58,7 +59,7 @@ class Process:
     """출력을 모으면서 도는 프로그램."""
 
     def __init__(self, args: list) -> None:
-        self.p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.lines: list[str] = []
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
@@ -94,7 +95,13 @@ class UserProcess(Process):
         subprocess.run(["icacls", tmp, "/grant", "*S-1-5-4:(OI)(CI)F"], check=True, stdout=subprocess.DEVNULL)
         self.log = tmp / "user.log"
         output = self.log.open("wb")
-        self.pid = start_as_user(subprocess.list2cmdline(map(str, args)), msvcrt.get_osfhandle(output.fileno()))
+        keys, self.keyboard = os.pipe()
+        handles = [msvcrt.get_osfhandle(f) for f in (keys, output.fileno())]
+        self.pid = start_as_user(subprocess.list2cmdline(map(str, args)), *handles)
+        os.close(keys)
+
+    def press_enter(self) -> None:
+        os.write(self.keyboard, b"\r\n")
 
     @property
     def lines(self) -> list[str]:
@@ -108,7 +115,7 @@ class UserProcess(Process):
         subprocess.run(["taskkill", "/f", "/pid", str(self.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def start_as_user(line: str, output: int) -> int:
+def start_as_user(line: str, keys: int, output: int) -> int:
     """`runas /trustlevel`과 같은 권한에 무결성 수준까지 보통으로 낮춰 실행."""
     api, kernel = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
 
@@ -133,9 +140,9 @@ def start_as_user(line: str, output: int) -> int:
     ok(api.ConvertStringSidToSidW("S-1-16-8192", ctypes.byref(sid)))
     label = Label(sid, 0x20)
     ok(api.SetTokenInformation(token, 25, ctypes.byref(label), ctypes.sizeof(label)))
-    handle = wintypes.HANDLE(output)
-    ok(kernel.SetHandleInformation(handle, 1, 1))
-    startup, started = Startup(flags=0x100, io=(None, handle, handle)), Started()
+    for handle in (keys, output):
+        ok(kernel.SetHandleInformation(wintypes.HANDLE(handle), 1, 1))
+    startup, started = Startup(flags=0x100, io=(keys, output, output)), Started()
     startup.size = ctypes.sizeof(startup)
     text = ctypes.create_unicode_buffer(line)
     args = (None, text, None, None, True, 0x08000000, None, None, ctypes.byref(startup), ctypes.byref(started))
@@ -216,6 +223,7 @@ def main() -> None:
                 for i, c in enumerate(pair):
                     normal(c, f"두 앱 동시에, {i + 1}번", began)
                 phone = reconnect(captures[0], phone, video, port, tmp)
+                stop_on_phone(captures[0], phone, camera, tmp)
         finally:
             camera.kill()
             phone.p.kill()
@@ -233,6 +241,7 @@ def reopen(command: list, captures: list[str], times: int, tmp: Path) -> None:
     for i in range(times):
         camera = UserProcess(command, tmp)
         camera.wait_for("카메라를 켰습니다" if i % 2 else "송출 중")
+        time.sleep(i % 2 * 12)
         capture = Capture(captures[i // 2 % len(captures)], (1920, 1080), 30, 1, tmp)
         code = capture.process.finish(20)
         good += code == 0
@@ -307,6 +316,26 @@ def reconnect(exe: str, phone: Process, video: Path, port: str, tmp: Path) -> Pr
     gap = max(b[0] - a[0] for a, b in zip(kinds, kinds[1:]))
     check("끊긴 동안에도 카메라 유지", gap < 0.3 + PAUSES.within(frames[0][0], frames[-1][0]), f"가장 긴 간격 {gap * 1000:.0f}ms")
     return phone
+
+
+def stop_on_phone(exe: str, phone: Process, camera: UserProcess, tmp: Path) -> None:
+    """앱이 카메라를 쓰는 동안 폰에서 중지했다가 PC에서 다시 시작함."""
+    capture = Capture(exe, (1280, 720), 30, 11, tmp)
+    capture.process.wait_for("첫 프레임까지")
+    time.sleep(3)
+    cut = time.perf_counter()
+    phone.p.stdin.write(b"stop\n")
+    phone.p.stdin.flush()
+    time.sleep(4)
+    camera.press_enter()
+    kinds = [(at - cut, n is not None) for at, n, _ in capture.frames()]
+    notice = [at for at, video in kinds if not video]
+    if not notice:
+        return check("폰에서 중지", False, "안내 화면이 나오지 않음")
+    late = [at for at, video in kinds if video and notice[0] < at < 4]
+    back = [at for at, video in kinds if video and at > notice[-1]]
+    check("폰에서 중지", notice[0] < 0.5 and not late, f"{notice[0] * 1000:.0f}ms 뒤 안내 화면, 그 뒤 영상 {len(late)}장")
+    check("PC에서 다시 시작", len(back) > 45, f"Enter를 누르고 {notice[-1] - 4:.1f}초 뒤, {len(back)}프레임")
 
 
 if __name__ == "__main__":
