@@ -133,8 +133,9 @@ class WifiLink(
             .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
             .build()
         networks.registerNetworkCallback(request, callback)
+        // 테더링은 시스템과 다른 UID에서 돌아 NOT_EXPORTED로는 받지 못함. 시스템만 보낼 수 있는 알림이고 내용은 쓰지 않음.
         ContextCompat.registerReceiver(
-            context, tetherReceiver, IntentFilter(TETHER_STATE), ContextCompat.RECEIVER_NOT_EXPORTED,
+            context, tetherReceiver, IntentFilter(TETHER_STATE), ContextCompat.RECEIVER_EXPORTED,
         )
         update()
     }

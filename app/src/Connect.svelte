@@ -163,13 +163,15 @@
   .cards {
     flex: 1 0 auto;
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 24px;
+    grid-template: 1fr auto / 1fr 1fr;
+    gap: 0 24px;
     min-height: 400px;
   }
+  /* 두 칸의 그림 높이를 글의 길이와 관계없이 맞춤. */
   section {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 2;
     min-width: 0;
     border: 1px solid var(--line);
     border-radius: 6px;
@@ -178,8 +180,8 @@
   }
   section > svg,
   .code {
-    flex: 1 1 236px;
     width: 100%;
+    height: 100%;
     min-height: 236px;
     /* 그림은 밝은 바탕에 맞춰 그렸으므로 테마를 따르지 않음. */
     background: #dadad6;
@@ -192,7 +194,6 @@
     background: var(--art);
   }
   .words {
-    flex: none;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -239,26 +240,25 @@
   }
   @media (max-height: 680px) {
     main {
-      gap: 14px;
-      padding: 20px 32px 16px;
+      gap: 10px;
+      padding: 14px 32px 12px;
     }
     h1 {
       font-size: 26px;
     }
     .intro {
-      margin-top: -10px;
+      margin-top: -8px;
     }
     .cards {
-      gap: 16px;
+      column-gap: 16px;
       min-height: 0;
     }
     section > svg,
     .code {
-      flex-basis: 184px;
-      min-height: 184px;
+      min-height: 164px;
     }
     .code > :global(.qr) {
-      width: 172px !important;
+      width: 152px !important;
     }
     .words {
       min-height: 0;

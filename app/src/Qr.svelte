@@ -15,7 +15,7 @@
 
 <style>
   .qr {
-    max-width: 100%;
+    max-width: min(100%, 32vh);
     aspect-ratio: 1;
     border-radius: 4px;
     background: #ffffff;
