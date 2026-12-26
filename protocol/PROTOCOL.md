@@ -73,7 +73,7 @@ HELLO
 | 필드 | 보내는 쪽 | 내용 |
 |---|---|---|
 | `protocol`, `role`, `name`, `app` | 양쪽 | 규격 버전, `pc` 또는 `phone`, 기기 이름, 앱 버전 |
-| `lenses` | 폰 | 렌즈 목록 |
+| `lenses` | 폰 | 렌즈 목록. 줌 범위, 크기, 최대 fps, 플래시 유무, 노출 범위(`ev_min`, `ev_max`. 바꿀 수 없으면 0), 초점과 색감을 고정할 수 있는지(`focus_lock`, `wb_lock`) |
 | `id` | 양쪽 (선택) | 기기 번호. Wi-Fi에서는 인증서의 지문을 대신 사용 |
 | `pair` | PC (선택) | 등록하려는 접속이면 `true` |
 | `proof` | 폰 (선택) | 등록 응답 |
@@ -117,9 +117,11 @@ PC → 폰
 
 | `t` | 필드 |
 |---|---|
-| `state` | `streaming`, `lens`, `width`, `height`, `fps`, `zoom`, `reason`(선택) |
+| `state` | `streaming`, `lens`, `width`, `height`, `fps`, `zoom`, `ev`, `focus_lock`, `wb_lock`, `torch`, `reason`(선택) |
 
 - 폰은 기기 방향과 관계없이 바로 선 가로 영상을 보냄. PC는 회전 정보를 받지 않음
+- 폰에서 줌을 바꾸면 폰이 `state`를 보냄. PC가 `set`으로 바꾼 값은 다시 보내지 않음
+- 카메라를 새로 열면(렌즈나 크기 변경) 줌, 고정, 플래시는 기본값으로 돌아가고 노출은 유지됨. 바뀐 값은 `state`로 알림
 - `reason`: `camera_in_use`, `camera_error`, `permission`, `stopped_on_phone`
 
 ## 폰의 송신 규칙

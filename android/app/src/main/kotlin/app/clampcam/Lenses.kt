@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
 import android.media.MediaCodec
 import android.os.Build
 import android.util.Log
@@ -56,6 +57,9 @@ private fun readLenses(context: Context): List<LensInfo> {
         val maxFps = traits[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty()
             .map { it.upper }.filter { it <= minOf(sensorLimit, 60) }.maxOrNull() ?: 30
         val zoom = zoomRange(traits)
+        val evStep = traits[CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP]?.toFloat() ?: 0f
+        val ev = traits[CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE] ?: Range(0, 0)
+        val focusModes = traits[CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES] ?: IntArray(0)
         LensInfo(
             id,
             Lens(
@@ -66,6 +70,10 @@ private fun readLenses(context: Context): List<LensInfo> {
                 sizes = sizes.map { listOf(it.width, it.height) },
                 maxFps = maxFps,
                 torch = traits[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true,
+                evMin = ev.lower * evStep,
+                evMax = ev.upper * evStep,
+                focusLock = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO in focusModes,
+                wbLock = traits[CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE] == true,
             ),
             traits,
         )

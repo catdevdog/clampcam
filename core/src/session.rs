@@ -5,7 +5,7 @@ use std::io;
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -116,6 +116,11 @@ impl Shared {
     fn send(&self, frame: &Frame) -> Result<(), FrameError> {
         write_frame(&mut *self.writer.lock().unwrap(), frame)
     }
+
+    fn command(&self, command: &Command) -> Result<(), FrameError> {
+        let body = serde_json::to_vec(command).expect("명령은 항상 JSON으로 바뀜");
+        self.send(&Frame::new(kind::CONTROL, body))
+    }
 }
 
 /// 폰까지 가는 길.
@@ -157,6 +162,19 @@ pub fn pair(pc: &Pc, addr: SocketAddr, code: &PairingCode, timeout: Duration) ->
     stream.close();
     let seen = phone.proof.is_some_and(|proof| code.verify(id, &proof));
     Ok(seen.then_some(Phone { id, name: phone.name, addr: Some(addr) }))
+}
+
+/// 다른 스레드에서 명령만 보낼 때 씀. 연결을 유지하지는 않음.
+#[derive(Clone)]
+pub struct Sender(Weak<Shared>);
+
+impl Sender {
+    pub fn send(&self, command: &Command) -> Result<(), FrameError> {
+        match self.0.upgrade() {
+            Some(shared) => shared.command(command),
+            None => Err(FrameError::Io(io::ErrorKind::NotConnected.into())),
+        }
+    }
 }
 
 pub struct Session {
@@ -213,8 +231,11 @@ impl Session {
     }
 
     pub fn send(&self, command: &Command) -> Result<(), FrameError> {
-        let body = serde_json::to_vec(command).expect("명령은 항상 JSON으로 바뀜");
-        self.shared.send(&Frame::new(kind::CONTROL, body))
+        self.shared.command(command)
+    }
+
+    pub fn sender(&self) -> Sender {
+        Sender(Arc::downgrade(&self.shared))
     }
 
     /// 다음 이벤트. 시간이 지나면 `None`.

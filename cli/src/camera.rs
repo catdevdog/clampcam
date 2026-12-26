@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use clampcam_core::message::Start;
+use clampcam_core::link::{Link, Links};
+use clampcam_core::receive::{receive, End, Event, Remote};
+use clampcam_core::trouble::Trouble;
 use clampcam_vcam::camera::Camera;
 use clampcam_vcam::decoder::Decoder;
 use clampcam_vcam::display::Display;
@@ -11,8 +13,7 @@ use clampcam_vcam::install::{self, State};
 use clampcam_vcam::shared::Owner;
 use windows_core::HRESULT;
 
-use crate::link::{explain, Link, Links};
-use crate::{passed, stream, End, Event, Fatal, Options, Result};
+use crate::{explain, open, passed, print_link, print_state, Options, Result};
 
 const ACCESS_DENIED: HRESULT = HRESULT(0x8007_0005_u32 as i32);
 const ALREADY_EXISTS: HRESULT = HRESULT(0x8007_00B7_u32 as i32);
@@ -22,7 +23,7 @@ pub fn run(command: &str, o: &Options) -> Result<()> {
         "install" => {
             let dll = dll()?;
             as_admin(command, || install::install(&dll))?;
-            eprintln!("등록했습니다. 이제 clampcam camera를 실행하세요.");
+            eprintln!("등록했습니다. 이제 clampcam-cli camera를 실행하세요.");
             Ok(())
         }
         "uninstall" => {
@@ -66,8 +67,8 @@ fn camera(o: &Options) -> Result<()> {
     }
     match install::state(&dll()?) {
         State::Ready => {}
-        State::Missing => return Err("먼저 clampcam install을 실행하세요.".into()),
-        State::Different => return Err("Clampcam이 바뀌었습니다. clampcam install을 다시 실행하세요.".into()),
+        State::Missing => return Err("먼저 clampcam-cli install을 실행하세요.".into()),
+        State::Different => return Err("Clampcam이 바뀌었습니다. clampcam-cli install을 다시 실행하세요.".into()),
     }
     let owner = Owner::current()?;
     let _camera = Camera::start(&owner).map_err(|e| match e.code() {
@@ -79,18 +80,18 @@ fn camera(o: &Options) -> Result<()> {
     })?;
     eprintln!("카메라를 켰습니다. Zoom, OBS 등에서 Clampcam을 선택하세요. 끝내려면 Ctrl+C를 누르세요.");
 
-    let links = Links::new(o)?;
-    let mut want = o.start();
+    let links = o.links()?;
+    let remote = Remote::new(o.start());
     let display = Display::new(owner);
     let mut last_problem = String::new();
     // 연결한 뒤에 닫힌 앱은 사용자가 닫은 것일 수 있으므로 다시 열지 않음.
     let mut connected = false;
     let deadline = o.deadline();
     while !passed(deadline) {
-        let result = links.open(!connected).and_then(|link| {
+        let result = open(&links, !connected).map_err(Into::into).and_then(|link| {
             connected = true;
             last_problem.clear();
-            show(&links, link, &mut want, deadline, &display)
+            show(&links, link, &remote, deadline, &display)
         });
         match result {
             Ok(End::Stopped) => display.stopped(),
@@ -107,7 +108,7 @@ fn camera(o: &Options) -> Result<()> {
                 continue;
             }
             Ok(End::Phone) => "폰이 연결을 닫았습니다.".to_owned(),
-            Err(e) if e.is::<Fatal>() => return Err(e),
+            Err(e) if e.downcast_ref().is_some_and(Trouble::is_final) => return Err(e),
             Err(e) => explain(&*e),
         };
         if problem != last_problem {
@@ -119,20 +120,16 @@ fn camera(o: &Options) -> Result<()> {
     Ok(())
 }
 
-fn show(
-    links: &Links,
-    link: Link,
-    want: &mut Start,
-    deadline: Option<Instant>,
-    display: &Display,
-) -> Result<End> {
+fn show(links: &Links, link: Link, remote: &Remote, deadline: Option<Instant>, display: &Display) -> Result<End> {
     let mut decoder = Decoder::new()?;
-    stream(links, link, want, deadline, |event| {
+    receive(links, link, remote, |event| {
         match event {
-            Event::Data(data) => decoder.decode(data, |w, h, nv12| display.frame(w, h, nv12))?,
+            Event::Linked(link) => print_link(link),
+            Event::State(state) => print_state(state),
+            Event::Data { bytes, .. } => decoder.decode(bytes, |w, h, nv12| display.frame(w, h, nv12))?,
             Event::Lost => display.lost(),
             Event::Tick(_) => {}
         }
-        Ok(true)
+        Ok(!passed(deadline))
     })
 }

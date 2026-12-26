@@ -48,6 +48,11 @@ data class Lens(
     val sizes: List<List<Int>>,
     @SerialName("max_fps") val maxFps: Int,
     val torch: Boolean,
+    /** 노출 범위. 바꿀 수 없으면 둘 다 0. */
+    @SerialName("ev_min") val evMin: Float = 0f,
+    @SerialName("ev_max") val evMax: Float = 0f,
+    @SerialName("focus_lock") val focusLock: Boolean = false,
+    @SerialName("wb_lock") val wbLock: Boolean = false,
 )
 
 /** PC → 폰 */
@@ -88,6 +93,10 @@ sealed interface Event {
         val height: Int = 0,
         val fps: Int = 0,
         val zoom: Float = 1f,
+        val ev: Float = 0f,
+        @SerialName("focus_lock") val focusLock: Boolean = false,
+        @SerialName("wb_lock") val wbLock: Boolean = false,
+        val torch: Boolean = false,
         val reason: String? = null,
     ) : Event
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """모의 폰의 영상이 가상 카메라를 거쳐 다른 앱까지 제대로 가는지 확인. Windows 11 전용.
 
-준비: interop.py의 준비 항목과 cargo build --release --example capture, clampcam install
-사용: scripts/vcam.py [--minutes <분> | --repeat <횟수>] <clampcam.exe> <capture.exe> [다른 capture.exe ...]
+준비: interop.py의 준비 항목과 cargo build --release --example capture, clampcam-cli install
+사용: scripts/vcam.py [--minutes <분> | --repeat <횟수>] <clampcam-cli.exe> <capture.exe> [다른 capture.exe ...]
 
 --minutes는 오래 켜 두는 시험만, --repeat는 카메라를 켜자마자 여는 시험만 반복함.
 """
@@ -259,7 +259,7 @@ def reopen(command: list, captures: list[str], times: int, tmp: Path) -> None:
 
 def long_run(capture: Capture, pid: int, began: float) -> None:
     capture.process.wait_for("첫 프레임까지")
-    pids = {"clampcam.exe": pid, "카메라 서비스": service_pid()}
+    pids = {"clampcam-cli.exe": pid, "카메라 서비스": service_pid()}
     start, before = time.monotonic(), {k: cpu_seconds(p) for k, p in pids.items()}
     time.sleep(capture.seconds - 10)
     span = time.monotonic() - start

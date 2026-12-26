@@ -35,8 +35,8 @@ import kotlin.concurrent.thread
  * - `forget`: 등록한 PC를 모두 지움
  */
 fun main(args: Array<String>) {
-    val back = Lens("back", "back", 0.5f, 10f, listOf(listOf(1920, 1080)), 30, true)
-    val front = Lens("front", "front", 1f, 4f, listOf(listOf(1280, 720)), 30, false)
+    val back = Lens("back", "back", 0.5f, 10f, listOf(listOf(1920, 1080)), 30, true, -2f, 2f, focusLock = true, wbLock = true)
+    val front = Lens("front", "front", 1f, 4f, listOf(listOf(1280, 720)), 30, false, -2f, 2f, wbLock = true)
     val files = listOfNotNull(back to args[0], args.getOrNull(2)?.let { front to it })
     val camera = FileCamera(files.associate { (lens, file) -> lens.id to Clip(lens.sizes[0], File(file).readBytes()) })
     val identity = Identity.create()

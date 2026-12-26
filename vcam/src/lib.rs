@@ -10,6 +10,7 @@ pub mod layout;
 pub mod notice;
 pub mod pace;
 pub mod scale;
+pub mod turn;
 
 #[cfg(windows)]
 mod activate;

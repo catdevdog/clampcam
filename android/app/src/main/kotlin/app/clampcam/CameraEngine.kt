@@ -73,7 +73,8 @@ class CameraEngine(private val context: Context) : Camera {
                 sink.state(Event.State(false, request.lens, reason = StopReason.CAMERA_ERROR))
                 return@post
             }
-            settings = settings.copy(zoom = null, torch = null)
+            // 초점과 색감은 카메라가 자리를 잡은 뒤에 고정해야 하므로, 새로 열 때는 풀어 둠.
+            settings = Command.Set(ev = settings.ev?.coerceIn(info.lens.evMin, info.lens.evMax))
             val next = Run(info, request, sink)
             run = next
             orientation.enable()
@@ -309,7 +310,7 @@ class CameraEngine(private val context: Context) : Camera {
                 session = created
                 guard {
                     apply(settings)
-                    sink.state(Event.State(true, info.lens.id, size.width, size.height, fps))
+                    sink.state(Event.State(true, info.lens.id, size.width, size.height, fps, ev = settings.ev ?: 0f))
                 }
             }
 

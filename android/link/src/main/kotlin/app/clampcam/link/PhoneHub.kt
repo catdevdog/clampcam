@@ -143,10 +143,14 @@ class PhoneHub(
     internal fun set(session: PhoneSession, change: Command.Set) {
         if (owner != null && owner !== session) return
         camera.set(change)
-        change.zoom?.let {
-            last = last.copy(zoom = it)
-            listener.onState(last)
-        }
+        last = last.copy(
+            zoom = change.zoom ?: last.zoom,
+            ev = change.ev ?: last.ev,
+            focusLock = change.focusLock ?: last.focusLock,
+            wbLock = change.wbLock ?: last.wbLock,
+            torch = change.torch ?: last.torch,
+        )
+        listener.onState(last)
     }
 
     internal fun requestKeyframe(session: PhoneSession) {

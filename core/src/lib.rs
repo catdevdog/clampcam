@@ -4,11 +4,14 @@ pub mod adb;
 pub mod find;
 pub mod frame;
 pub mod identity;
+pub mod link;
 pub mod message;
 pub mod pair;
+pub mod receive;
 pub mod session;
 pub mod stats;
 mod stream;
+pub mod trouble;
 
 /// 폰이 대기하는 추상 유닉스 소켓 이름.
 pub const PHONE_SOCKET: &str = "clampcam";

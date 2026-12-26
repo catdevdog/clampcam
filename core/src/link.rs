@@ -1,18 +1,18 @@
 //! 폰까지 가는 길을 고르고, 끊기거나 더 나은 길이 생기면 갈아탐.
 
 use std::collections::HashMap;
+use std::io;
 use std::net::SocketAddr;
 use std::sync::mpsc::{channel, sync_channel, Receiver};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use clampcam_core::adb::{Adb, Device, Forward, Problem};
-use clampcam_core::find::Finder;
-use clampcam_core::identity::{Id, Phone, Store};
-use clampcam_core::session::{ConnectError, Path, Pc, Session};
-
-use crate::{Fatal, Options, Result};
+use crate::adb::{Adb, Device, Forward, Problem};
+use crate::find::Finder;
+use crate::identity::{Id, Phone, Store};
+use crate::session::{ConnectError, Path, Pc, Session};
+use crate::trouble::Trouble;
 
 /// 네트워크에서 폰을 처음 찾는 데 주는 시간. 그 뒤로는 계속 찾고 있으므로 짧게 확인함.
 const FIND_FIRST: Duration = Duration::from_secs(4);
@@ -34,18 +34,11 @@ impl Link {
     pub fn wireless(&self) -> bool {
         matches!(self.session.path, Path::Network(..))
     }
-
-    pub fn announce(&self) {
-        let path = if self.wireless() { "Wi-Fi" } else { "USB" };
-        let phone = &self.session.phone;
-        eprintln!("{}에 {path}로 연결됨 (앱 {})", phone.name, phone.app);
-    }
 }
 
-pub fn pc() -> Result<(Store, Pc)> {
-    let store = Store::open()?;
-    let identity = store.identity()?;
-    Ok((store, Pc { name: pc_name(), identity }))
+/// 이 PC의 정보. 처음이면 키를 만들어 저장함.
+pub fn this_pc(store: &Store) -> io::Result<Pc> {
+    Ok(Pc { name: pc_name(), identity: store.identity()? })
 }
 
 fn pc_name() -> String {
@@ -57,20 +50,35 @@ fn pc_name() -> String {
         .unwrap_or_else(|| "PC".into())
 }
 
+/// 어떤 길을 쓸지.
+#[derive(Debug, Clone)]
+pub struct Ways {
+    pub usb: bool,
+    pub wifi: bool,
+    /// 사용할 USB 폰.
+    pub serial: Option<String>,
+    /// 찾지 않고 바로 접속할 주소 (테스트용).
+    pub addr: Option<SocketAddr>,
+}
+
+impl Default for Ways {
+    fn default() -> Ways {
+        Ways { usb: true, wifi: true, serial: None, addr: None }
+    }
+}
+
 /// 쓸 수 있는 길을 모두 알고 있음.
 pub struct Links {
     pc: Arc<Pc>,
     store: Store,
     /// 등록한 폰이 있을 때만 찾음.
     finder: OnceLock<(Option<Finder>, Instant)>,
-    serial: Option<String>,
-    addr: Option<SocketAddr>,
-    usb: bool,
-    wifi: bool,
+    ways: Ways,
+    typed: Mutex<Option<SocketAddr>>,
 }
 
 /// 케이블이 꽂히기를 기다림. 버리면 멈춤.
-pub struct CableWatch {
+pub(crate) struct CableWatch {
     found: Receiver<Link>,
     _alive: Arc<()>,
 }
@@ -82,27 +90,27 @@ impl CableWatch {
 }
 
 impl Links {
-    pub fn new(o: &Options) -> Result<Links> {
-        let (store, pc) = pc()?;
-        let links = Links {
-            pc: Arc::new(pc),
-            store,
-            finder: OnceLock::new(),
-            serial: o.serial.clone(),
-            addr: o.addr,
-            usb: !o.wifi && o.addr.is_none(),
-            wifi: !o.usb && o.serial.is_none() && o.addr.is_none(),
+    pub fn new(store: Store, pc: Arc<Pc>, ways: Ways) -> Result<Links, Trouble> {
+        let ways = Ways {
+            usb: ways.usb && ways.addr.is_none(),
+            wifi: ways.wifi && ways.serial.is_none() && ways.addr.is_none(),
+            ..ways
         };
-        if o.wifi && !links.registered()? {
-            return Err(Fatal("등록한 폰이 없습니다.\n먼저 clampcam pair를 실행하세요.".into()).into());
-        }
-        if links.wifi && links.registered()? {
+        let links = Links { pc, store, finder: OnceLock::new(), ways, typed: Mutex::default() };
+        if links.ways.wifi && links.registered()? {
             links.finder();
+        } else if links.ways.wifi && !links.ways.usb {
+            return Err(Trouble::NoneRegistered);
         }
         Ok(links)
     }
 
-    fn registered(&self) -> Result<bool> {
+    /// 폰을 자동으로 찾지 못할 때 사용자가 적은 주소. 등록한 폰인지는 접속할 때 확인함.
+    pub fn try_address(&self, addr: Option<SocketAddr>) {
+        *self.typed.lock().unwrap() = addr;
+    }
+
+    fn registered(&self) -> io::Result<bool> {
         Ok(!self.store.phones()?.is_empty())
     }
 
@@ -111,61 +119,46 @@ impl Links {
         self.finder.get_or_init(|| (Finder::start().ok(), Instant::now()))
     }
 
-    /// `open_app`이면 폰에서 앱이 닫혀 있을 때 직접 엶.
-    pub fn open(&self, open_app: bool) -> Result<Link> {
-        let link = match self.addr {
-            Some(addr) => Link { session: self.cable(addr)?, _forward: None },
-            None => self.choose(open_app)?,
-        };
-        link.announce();
-        Ok(link)
-    }
-
-    fn choose(&self, open_app: bool) -> Result<Link> {
-        // 다른 터미널에서 방금 등록했을 수 있으므로 매번 확인.
-        let wifi = self.wifi && self.registered()?;
-        let problem = match self.usb.then(|| self.open_usb(open_app)) {
+    /// `open_app`이면 폰에서 앱이 닫혀 있을 때 직접 열고, 그 전에 `opening`으로 폰의 이름을 알림.
+    pub fn open(&self, open_app: bool, opening: impl FnOnce(&str)) -> Result<Link, Trouble> {
+        if let Some(addr) = self.ways.addr {
+            return Ok(Link { session: connect_cable(&self.pc, addr)?, _forward: None });
+        }
+        // 다른 곳에서 방금 등록했을 수 있으므로 매번 확인.
+        let wifi = self.ways.wifi && self.registered()?;
+        let usb = match self.ways.usb.then(|| self.open_usb(open_app, opening)) {
             Some(Ok(link)) => return Ok(link),
             Some(Err(e)) => Some(e),
             None => None,
         };
-        let no_cable = matches!(
-            problem.as_ref().and_then(|e| e.downcast_ref()),
-            Some(Problem::NoDevice | Problem::AdbMissing)
-        );
-        match problem {
-            Some(e) if !wifi && no_cable && self.wifi => {
-                Err(format!("{}\n케이블 없이 쓰려면 clampcam pair를 실행하세요.", explain(&*e)).into())
-            }
+        let no_cable = matches!(usb, Some(Trouble::Adb(Problem::NoDevice | Problem::AdbMissing)));
+        match usb {
+            Some(Trouble::Adb(p)) if !wifi && no_cable && self.ways.wifi => Err(Trouble::NoPhone(p)),
             Some(e) if !wifi => Err(e),
             // 케이블을 꽂지 않은 것은 문제가 아니므로 Wi-Fi 쪽 문제만 알림.
-            Some(e) if !no_cable => {
-                self.open_wifi(None, FIND_AGAIN).map_err(|w| format!("USB: {}\nWi-Fi: {w}", explain(&*e)).into())
-            }
+            Some(e) if !no_cable => self.open_wifi(None, FIND_AGAIN).map_err(|w| Trouble::Both(e.into(), w.into())),
             _ => self.open_wifi(None, FIND_FIRST.saturating_sub(self.finder().1.elapsed()).max(FIND_AGAIN)),
         }
     }
 
     /// 쓰던 폰에 다른 길로 다시 연결. 없으면 `None`.
-    pub fn reopen(&self, lost: &Session) -> Option<Link> {
-        if self.addr.is_some() {
+    pub(crate) fn reopen(&self, lost: &Session) -> Option<Link> {
+        if self.ways.addr.is_some() {
             return None;
         }
         let id = lost.phone.id?;
-        let link = match lost.path {
-            Path::Cable(_) if self.wifi => self.open_wifi(Some(id), TAKEOVER_LIMIT).ok()?,
-            Path::Network(..) if self.usb => cable_to(&self.pc, self.serial.as_deref(), id)?,
-            _ => return None,
-        };
-        link.announce();
-        Some(link)
+        match lost.path {
+            Path::Cable(_) if self.ways.wifi => self.open_wifi(Some(id), TAKEOVER_LIMIT).ok(),
+            Path::Network(..) if self.ways.usb => cable_to(&self.pc, self.ways.serial.as_deref(), id),
+            _ => None,
+        }
     }
 
     /// Wi-Fi로 받는 동안 같은 폰이 케이블로 연결되면 알려 줌.
-    pub fn watch_cable(&self, current: &Link) -> Option<CableWatch> {
-        let id = current.session.phone.id.filter(|_| self.usb && current.wireless())?;
+    pub(crate) fn watch_cable(&self, current: &Link) -> Option<CableWatch> {
+        let id = current.session.phone.id.filter(|_| self.ways.usb && current.wireless())?;
         let (tx, found) = sync_channel(1);
-        let (pc, serial) = (self.pc.clone(), self.serial.clone());
+        let (pc, serial) = (self.pc.clone(), self.ways.serial.clone());
         let alive = Arc::new(());
         let watched = Arc::downgrade(&alive);
         thread::spawn(move || loop {
@@ -181,21 +174,19 @@ impl Links {
         Some(CableWatch { found, _alive: alive })
     }
 
-    fn cable(&self, addr: SocketAddr) -> std::result::Result<Session, ConnectError> {
-        connect_cable(&self.pc, addr)
-    }
-
-    fn open_usb(&self, open_app: bool) -> Result<Link> {
+    fn open_usb(&self, open_app: bool, opening: impl FnOnce(&str)) -> Result<Link, Trouble> {
         let adb = Adb::find()?;
-        let Device { serial, model, .. } = adb.choose(self.serial.as_deref())?;
-        let forward = adb.forward(&serial)?;
-        let session = match self.cable(forward.addr()) {
+        let device = adb.choose(self.ways.serial.as_deref())?;
+        let Device { serial, .. } = &device;
+        let forward = adb.forward(serial)?;
+        let connect = || connect_cable(&self.pc, forward.addr());
+        let session = match connect() {
             Err(ConnectError::AppNotOpen) if open_app => {
-                eprintln!("{}에서 Clampcam을 여는 중", model.as_deref().unwrap_or(&serial));
-                adb.open_app(&serial)?;
+                opening(device.label());
+                adb.open_app(serial)?;
                 let until = Instant::now() + Duration::from_secs(8);
                 loop {
-                    match self.cable(forward.addr()) {
+                    match connect() {
                         Err(ConnectError::AppNotOpen) if Instant::now() < until => {
                             thread::sleep(Duration::from_millis(250))
                         }
@@ -209,22 +200,23 @@ impl Links {
     }
 
     /// `only`가 있으면 그 폰만 찾음.
-    fn open_wifi(&self, only: Option<Id>, limit: Duration) -> Result<Link> {
+    fn open_wifi(&self, only: Option<Id>, limit: Duration) -> Result<Link, Trouble> {
         let phones: Vec<_> = self.store.phones()?.into_iter().filter(|p| only.is_none_or(|id| p.id == id)).collect();
         let until = Instant::now() + limit;
         // 폰이 닿지 않는 주소도 함께 알릴 수 있으므로, 모든 주소에 동시에 접속하고 먼저 된 것을 씀.
         let (tx, results) = channel();
         // 접속하는 중이면 None, 끝났으면 끝난 시각.
-        let mut tried: HashMap<SocketAddr, Option<Instant>> = HashMap::new();
+        let mut tried: HashMap<(Id, SocketAddr), Option<Instant>> = HashMap::new();
         let mut problem = None;
         loop {
             for phone in &phones {
                 for addr in self.addresses(phone) {
+                    let key = (phone.id, addr);
                     // 앱을 막 연 폰일 수 있으므로 거부한 주소도 잠시 뒤에 다시 시도함.
-                    if tried.get(&addr).is_some_and(|at| at.is_none_or(|at| at.elapsed() < Duration::from_secs(1))) {
+                    if tried.get(&key).is_some_and(|at| at.is_none_or(|at| at.elapsed() < Duration::from_secs(1))) {
                         continue;
                     }
-                    tried.insert(addr, None);
+                    tried.insert(key, None);
                     let (tx, pc, phone) = (tx.clone(), self.pc.clone(), phone.clone());
                     thread::spawn(move || {
                         let result = Session::connect(Path::Network(addr, phone.id), &pc, NETWORK_TIMEOUT);
@@ -233,72 +225,51 @@ impl Links {
                 }
             }
             if let Ok((phone, addr, result)) = results.recv_timeout(Duration::from_millis(50)) {
-                tried.insert(addr, Some(Instant::now()));
+                tried.insert((phone.id, addr), Some(Instant::now()));
                 match result {
                     Ok(session) => {
                         let name = session.phone.name.clone();
                         self.store.remember(Phone { id: phone.id, name, addr: Some(addr) })?;
                         return Ok(Link { session, _forward: None });
                     }
-                    // 기다려도 나아지지 않는 문제.
-                    Err(e @ (ConnectError::NotRegistered | ConnectError::Busy | ConnectError::VersionMismatch { .. })) => {
-                        return Err(describe(&e, &phone.name).into())
-                    }
                     // 예전 주소를 다른 기기가 쓰고 있을 수 있음.
                     Err(ConnectError::WrongPhone) => {}
-                    Err(e) => problem = Some(describe(&e, &phone.name)),
+                    Err(error) => {
+                        // 기다려도 나아지지 않는 문제. 다른 폰이 있으면 그 폰은 될 수 있음.
+                        let settled = matches!(
+                            error,
+                            ConnectError::NotRegistered | ConnectError::Busy | ConnectError::VersionMismatch { .. }
+                        );
+                        let found = Trouble::Phone { name: phone.name, error };
+                        if settled && phones.len() == 1 {
+                            return Err(found);
+                        }
+                        problem = Some(found);
+                    }
                 }
                 continue;
             }
             // 이미 시작한 접속은 결과를 기다림.
             let waiting = tried.values().any(Option::is_none);
             if Instant::now() >= until + if waiting { NETWORK_TIMEOUT } else { Duration::ZERO } {
-                let names: Vec<_> = phones.iter().map(|p| p.name.as_str()).collect();
-                return Err(problem
-                    .unwrap_or_else(|| {
-                        format!(
-                            "Wi-Fi에서 {}을(를) 찾지 못했습니다.\n\
-                             폰에서 Clampcam을 열고, 폰과 PC가 같은 네트워크에 있는지 확인하세요. \
-                             케이블로 연결해도 됩니다.",
-                            names.join(", ")
-                        )
-                    })
-                    .into());
+                let names = || phones.iter().map(|p| p.name.clone()).collect();
+                return Err(problem.unwrap_or_else(|| Trouble::NotFound { phones: names() }));
             }
         }
     }
 
-    /// 지금 찾은 주소부터. 찾지 못했으면 마지막으로 쓴 주소.
+    /// 사용자가 적은 주소, 지금 찾은 주소, 마지막으로 쓴 주소.
     fn addresses(&self, phone: &Phone) -> Vec<SocketAddr> {
         let found = self.finder().0.as_ref().map(Finder::phones).unwrap_or_default();
-        let mut addrs: Vec<_> = found.into_iter().filter(|f| f.may_be(phone.id)).flat_map(|f| f.addrs).collect();
+        let mut addrs: Vec<_> = self.typed.lock().unwrap().into_iter().collect();
+        addrs.extend(found.into_iter().filter(|f| f.may_be(phone.id)).flat_map(|f| f.addrs));
         addrs.extend(phone.addr);
         addrs.dedup();
         addrs
     }
 }
 
-fn describe(e: &ConnectError, phone: &str) -> String {
-    let action = match e {
-        ConnectError::NotRegistered => "clampcam pair를 실행해 다시 등록하세요.",
-        ConnectError::Busy => "그 PC에서 Clampcam을 끝내세요.",
-        ConnectError::AppNotOpen | ConnectError::NoAnswer | ConnectError::Io(_) => {
-            "폰에서 Clampcam을 열고, 폰과 PC가 같은 네트워크에 있는지 확인하세요."
-        }
-        _ => return format!("{phone}: {e}"),
-    };
-    format!("{phone}: {e}\n{action}")
-}
-
-/// 문제와 해결 방법.
-pub fn explain(e: &(dyn std::error::Error + 'static)) -> String {
-    match e.downcast_ref::<Problem>() {
-        Some(p) => format!("{p}\n{}", p.action()),
-        None => e.to_string(),
-    }
-}
-
-fn connect_cable(pc: &Pc, addr: SocketAddr) -> std::result::Result<Session, ConnectError> {
+fn connect_cable(pc: &Pc, addr: SocketAddr) -> Result<Session, ConnectError> {
     Session::connect(Path::Cable(addr), pc, Duration::from_secs(3))
 }
 

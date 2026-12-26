@@ -19,7 +19,7 @@ from pathlib import Path
 from interop import PHONE, Pauses, decode, make_video
 
 ROOT = Path(__file__).resolve().parent.parent
-PC = str(Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/release/clampcam").resolve())
+PC = str(Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/release/clampcam-cli").resolve())
 SWAPS = 20
 failed = False
 
@@ -163,7 +163,7 @@ def main() -> None:
         try:
             # 등록
             none = run("receive", "--wifi")
-            check("등록 전 안내", none.returncode != 0 and "clampcam pair" in none.stderr, none.stderr.splitlines()[-1])
+            check("등록 전 안내", none.returncode != 0 and "clampcam-cli pair" in none.stderr, none.stderr.splitlines()[-1])
             pair = subprocess.Popen(
                 [PC, "pair", "--seconds", "30"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8"
             )
@@ -205,7 +205,7 @@ def main() -> None:
             tell("forget")
             log.wait("등록한 PC 0대")
             gone = run("receive", "--wifi")
-            check("폰에서 등록을 지운 뒤 거부", "clampcam pair" in gone.stderr, gone.stderr.splitlines()[0])
+            check("폰에서 등록을 지운 뒤 거부", "clampcam-cli pair" in gone.stderr, gone.stderr.splitlines()[0])
         finally:
             phone.kill()
     sys.exit(failed)

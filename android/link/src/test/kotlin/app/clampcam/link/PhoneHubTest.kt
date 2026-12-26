@@ -117,6 +117,25 @@ class PhoneHubTest {
     }
 
     @Test
+    fun anotherRouteLearnsTheCurrentSettings() {
+        val wifi = Pc("a", Route.WIFI)
+        wifi.start()
+        assertEquals(listOf(Kind.HELLO, Kind.CONTROL, Kind.VIDEO_CONFIG), wifi.kinds(3))
+        wifi.send(Kind.CONTROL, """{"t":"set","ev":-0.5,"focus_lock":true}""")
+        wifi.send(Kind.CONTROL, """{"t":"set","torch":true}""")
+        // 폰이 앞의 명령을 처리한 뒤에 다른 길로 넘어감.
+        wifi.send(Kind.CONTROL, """{"t":"keyframe"}""")
+        assertEquals(back, call())
+        assertEquals("keyframe", call())
+
+        val usb = Pc("a", Route.USB)
+        usb.start()
+        assertEquals(Kind.HELLO, usb.read().kind)
+        val state = LinkJson.decodeFromString(Event.serializer(), usb.read().payload.decodeToString()) as Event.State
+        assertEquals(listOf(-0.5f, true, false, true), listOf(state.ev, state.focusLock, state.wbLock, state.torch))
+    }
+
+    @Test
     fun cameraStaysOnWhileTheSamePcComesBack() {
         val usb = Pc("a", Route.USB)
         usb.start()

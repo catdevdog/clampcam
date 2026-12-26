@@ -92,6 +92,7 @@ pub struct Phone {
 }
 
 /// 사용자 폴더에 저장하는 정보.
+#[derive(Clone)]
 pub struct Store {
     dir: PathBuf,
 }

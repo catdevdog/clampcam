@@ -1,12 +1,12 @@
 [package]
 name = "clampcam-cli"
-description = "Clampcam 연결 확인용 명령줄 도구"
+description = "Clampcam 터미널 도구"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "clampcam"
+name = "clampcam-cli"
 path = "src/main.rs"
 
 [dependencies]
