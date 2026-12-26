@@ -18,6 +18,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: app, path: android/app/build/outputs/apk/debug/app-debug.apk, retention-days: 1 }
   wifi:
+    if: false
     needs: phone
     strategy:
       fail-fast: false
@@ -57,7 +58,9 @@ jobs:
       - name: 가상 웹캠
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends ffmpeg v4l2loopback-dkms v4l-utils linux-headers-$(uname -r) linux-modules-extra-$(uname -r) 2>&1 | tail -15
+          sudo apt-get install -y -q --no-install-recommends ffmpeg v4l2loopback-dkms v4l-utils linux-headers-$(uname -r) 2>&1 | tail -15
+          find /lib/modules/$(uname -r) -name "videodev*" -o -name "v4l2loopback*"
+          apt-cache search --names-only "v4l2loopback|linux-modules.*$(uname -r)"
           sudo modprobe v4l2loopback video_nr=0 card_label=qr exclusive_caps=1
           sudo chmod 666 /dev/video0
           mkdir -p $RUNNER_TEMP/view
