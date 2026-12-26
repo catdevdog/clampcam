@@ -92,7 +92,7 @@ mod imp {
             text.to_string().unwrap()
         };
         println!("Media Foundation 목록: {}", devices.iter().map(name).collect::<Vec<_>>().join(", "));
-        let Some(device) = devices.iter().find(|d| name(d) == "Clampcam") else {
+        let Some(device) = devices.iter().find(|d| name(d).starts_with("Clampcam")) else {
             println!("Clampcam이 없음");
             std::process::exit(1);
         };

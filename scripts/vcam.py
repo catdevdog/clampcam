@@ -79,6 +79,26 @@ class Process:
         return code
 
 
+class UserProcess(Process):
+    """관리자 권한을 뺀 상태로 실행. 실제 사용자는 관리자 권한 없이 쓰므로."""
+
+    def __init__(self, args: list, tmp: Path) -> None:
+        self.log, self.name = tmp / "user.log", Path(args[0]).name
+        self.log.touch()
+        line = subprocess.list2cmdline(map(str, args))
+        inner = f'cmd /c "whoami /groups & {line}" > {self.log} 2>&1'
+        batch = tmp / "user.cmd"
+        batch.write_text(f"@{inner}\n")
+        subprocess.run(["runas", "/trustlevel:0x20000", str(batch)], check=True, stdout=subprocess.DEVNULL)
+
+    @property
+    def lines(self) -> list[str]:
+        return self.log.read_bytes().decode("utf-8", "replace").splitlines()
+
+    def kill(self) -> None:
+        subprocess.run(["taskkill", "/f", "/im", self.name], stdout=subprocess.DEVNULL)
+
+
 class Capture:
     """카메라를 쓰는 앱 역할."""
 
@@ -111,9 +131,11 @@ def main() -> None:
         make_video(video)
         phone = Process([*PHONE, video, "0"])
         port = phone.wait_for(r"대기 중: (\d+)")[1]
-        camera = Process([clampcam, "camera", "--addr", f"127.0.0.1:{port}"])
+        camera = UserProcess([Path(clampcam).resolve(), "camera", "--addr", f"127.0.0.1:{port}"], tmp)
         try:
             camera.wait_for("송출 중")
+            admin = next(l for l in camera.lines if "S-1-5-32-544" in l)
+            check("일반 권한으로 실행", "deny only" in admin, " ".join(admin.split()))
             began = int(phone.wait_for(r"재생 시작: (\d+)")[1]) / 1000
             for exe in captures:
                 for size, fps in [((1920, 1080), 30), ((1280, 720), 30), ((640, 360), 30), ((1920, 1080), 60)]:
@@ -126,10 +148,9 @@ def main() -> None:
 
             phone = reconnect(captures[0], phone, video, port, tmp)
         finally:
-            camera.p.kill()
+            camera.kill()
             phone.p.kill()
-        camera.finish(5)
-        print("PC 도구 출력:", *camera.lines, sep="\n  ", flush=True)
+        print("PC 도구 출력:", *(l for l in camera.lines if "S-1-" not in l), sep="\n  ", flush=True)
         time.sleep(2)
         after = Process([captures[0], "1920", "1080", "30", "1", tmp / "after.txt"])
         after.finish(20)
