@@ -85,6 +85,9 @@ unsafe extern "system" fn found(status: u32, _: *const c_void, records: *const D
     }
     let mut next = records;
     while let Some(record) = next.as_ref() {
+        if std::env::var_os("CLAMPCAM_TRACE").is_some() {
+            eprintln!("  TRACE type {} ttl {} name {:?}", record.wType, record.dwTtl, record.pName.0);
+        }
         if record.wType == DNS_TYPE_PTR.0 {
             names.extend(record.Data.PTR.pNameHost.to_string().ok());
         }
@@ -112,7 +115,11 @@ fn look_up(key: String) {
         pQueryContext: (lookup as *const Lookup).cast_mut().cast(),
     };
     // SAFETY: lookup은 해제하지 않으므로 이름, 취소 자리, 문맥이 모두 계속 유효함.
-    if unsafe { DnsServiceResolve(&request, &mut lookup.cancel.lock().unwrap().0) } != DNS_REQUEST_PENDING {
+    let r = unsafe { DnsServiceResolve(&request, &mut lookup.cancel.lock().unwrap().0) };
+    if std::env::var_os("CLAMPCAM_TRACE").is_some() {
+        eprintln!("  TRACE resolve start {r} {}", lookup.key);
+    }
+    if r != DNS_REQUEST_PENDING {
         lookup.busy.store(false, Ordering::Release);
     }
 }
