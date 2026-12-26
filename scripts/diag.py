@@ -16,10 +16,14 @@ q = bytes.fromhex("000100000001000000000000") + b"\x09_clampcam\x04_tcp\x05local
 for bind in (lan, "127.0.0.1", "0.0.0.0"):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind((bind, 0)); s.settimeout(2)
     if bind != "0.0.0.0": s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(bind))
-    s.sendto(q, ("224.0.0.251", 5353))
-    try: d, a = s.recvfrom(4096); print("직접 질의", bind, "응답", a, len(d), flush=True)
+    try: s.sendto(q, ("224.0.0.251", 5353)); d, a = s.recvfrom(4096); print("직접 질의", bind, "응답", a, len(d), flush=True)
     except OSError as e: print("직접 질의", bind, "실패", e, flush=True)
-time.sleep(25)
+time.sleep(12)
+print(plog.text(), "\n--- 장치 지정", flush=True)
+index = subprocess.run(["pwsh", "-c", f"(Get-NetIPAddress -IPAddress {lan}).InterfaceIndex"], capture_output=True, encoding="utf-8").stdout.strip()
+print("장치 번호", index, flush=True)
+p2 = subprocess.Popen([wifi.PC, "pair", "--seconds", "14"], env={**env, "CLAMPCAM_IF": index, "CLAMPCAM_HOME": str(tmp / "pc2")}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+print(p2.communicate()[1], flush=True)
 for c in ("Resolve-DnsName _clampcam._tcp.local -Type PTR -ErrorAction Continue | Format-List | Out-String", "Get-NetUDPEndpoint -LocalPort 5353 | ft LocalAddress,OwningProcess | Out-String"):
     print(subprocess.run(["pwsh", "-c", c], capture_output=True, encoding="utf-8", errors="replace"))
 print(plog.text()); phone.kill(); pair.kill()

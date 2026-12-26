@@ -61,6 +61,7 @@ impl Finder {
 fn browse() {
     let request = DNS_SERVICE_BROWSE_REQUEST {
         Version: DNS_QUERY_REQUEST_VERSION1.0,
+        InterfaceIndex: std::env::var("CLAMPCAM_IF").ok().and_then(|s| s.parse().ok()).unwrap_or(0),
         QueryName: w!("_clampcam._tcp.local"),
         Anonymous: DNS_SERVICE_BROWSE_REQUEST_0 { pBrowseCallback: Some(found) },
         ..Default::default()

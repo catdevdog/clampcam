@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""폰이나 에뮬레이터의 앱을 QR 코드로 등록하고, Wi-Fi 연결과 케이블 전환을 확인.
+
+준비: 앱을 설치한 기기 하나를 adb로 연결, cargo build --release, ffmpeg.
+      기기의 후면 카메라가 [그림]을 보고 있어야 함 (에뮬레이터는 가상 웹캠을 씀).
+사용: scripts/wifi_device.py <PC 도구> <카메라가 보는 그림.png>
+"""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from interop import decode
+from lens import APP, adb, open_app
+from wifi import PC, Cable, Log, check, qr_image, swap
+import wifi
+
+VIEW = Path(sys.argv[2])
+
+
+def show(pgm: bytes | None, folder: Path) -> None:
+    """카메라가 보는 그림을 바꿈."""
+    source = ["-f", "lavfi", "-i", "color=gray:s=1280x960"]
+    if pgm:
+        (folder / "qr.pgm").write_bytes(pgm)
+        source = ["-i", str(folder / "qr.pgm")]
+    new = VIEW.with_name("new.png")
+    fit = "scale=-1:640,pad=1280:960:(ow-iw)/2:(oh-ih)/2:gray"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *source, "-vf", fit, "-frames:v", "1", new], check=True)
+    new.replace(VIEW)
+
+
+def screen() -> str:
+    return adb("exec-out", "uiautomator", "dump", "/dev/tty")
+
+
+def tap(text: str) -> None:
+    """화면에서 글자를 찾아 누름."""
+    until = time.monotonic() + 30
+    while time.monotonic() < until:
+        found = re.search(rf'(?:text|content-desc)="{re.escape(text)}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', screen())
+        if found:
+            x1, y1, x2, y2 = map(int, found.groups())
+            adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+            return
+        time.sleep(1)
+    sys.exit(f"화면에 '{text}'이(가) 없음\n{screen()}")
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        folder = Path(tmp)
+        show(None, folder)
+        for permission in ("CAMERA", "POST_NOTIFICATIONS"):
+            adb("shell", "pm", "grant", APP, f"android.permission.{permission}")
+        adb("logcat", "-b", "all", "-c")
+        open_app()
+        cable = Cable(folder, int(adb("forward", "tcp:0", "localabstract:clampcam")))
+        # 에뮬레이터의 네트워크는 밖에서 접속할 수 없어, adb로 폰의 네트워크 포트에 이어 줌.
+        network = int(adb("forward", "tcp:0", "tcp:28470"))
+        env = {**os.environ, "CLAMPCAM_HOME": str(folder / "pc"), "CLAMPCAM_ADB": str(cable.adb)}
+        try:
+            pair = subprocess.Popen(
+                [PC, "pair", "--seconds", "90", "--addr", f"127.0.0.1:{network}"],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+            )
+            log = Log(pair.stderr)
+            log.wait("QR 코드 스캔")
+            tap("Scan QR code")
+            time.sleep(3)
+            began = time.perf_counter()
+            show(qr_image(os.read(pair.stdout.fileno(), 65536).decode()), folder)
+            _, _, done = log.wait("등록했습니다", limit=60)
+            check("카메라로 QR 코드를 찍어 등록", pair.wait(5) == 0, f"코드를 보여 준 뒤 {done - began:.1f}초")
+
+            services = adb("shell", "dumpsys", "servicediscovery")
+            check("네트워크에 알림", "_clampcam._tcp" in services, re.findall(r"clampcam-\w+", services)[-1:])
+
+            out = folder / "out.h264"
+            got = subprocess.run(
+                [PC, "receive", "--wifi", "--seconds", "8", "--out", out], env=env, capture_output=True, encoding="utf-8"
+            )
+            frames, errors = decode(out)
+            check("Wi-Fi 수신", "Wi-Fi로 연결됨" in got.stderr and frames > 20, f"{frames}프레임")
+            check("Wi-Fi 화면 깨짐", not errors, errors.strip()[:200] or "없음")
+
+            swap(cable, env, folder)
+
+            time.sleep(4)
+            tap("Remove")
+            time.sleep(1)
+            gone = subprocess.run([PC, "receive", "--wifi"], env=env, capture_output=True, encoding="utf-8", timeout=30)
+            check("등록을 해제한 뒤 거부", gone.returncode != 0, gone.stderr.strip().splitlines()[0])
+            crash = adb("logcat", "-b", "crash", "-d")
+            check("앱 종료", not crash, crash[:3000] or "없음")
+        except SystemExit:
+            print(adb("logcat", "-d", "-s", "Clampcam", "AndroidRuntime", "NsdService", "MdnsAdvertiser")[-6000:])
+            raise
+    sys.exit(wifi.failed)
+
+
+if __name__ == "__main__":
+    main()
