@@ -5,8 +5,8 @@
 
 use std::io;
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use ring::digest::{digest, SHA256};
 use ring::hmac;
@@ -15,9 +15,11 @@ use ring::rand::{SecureRandom, SystemRandom};
 use crate::find::Finder;
 use crate::identity::{from_hex, to_hex, Id, Phone};
 use crate::session::{self, ConnectError, Pc};
+use crate::tether;
 use crate::WIFI_PORT;
 
 const PREFIX: &str = "clampcam:1:";
+const TETHER_INTERVAL: Duration = Duration::from_secs(1);
 
 pub struct PairingCode {
     pc: Id,
@@ -54,11 +56,13 @@ pub struct Pairing {
     pc: Arc<Pc>,
     code: PairingCode,
     finder: Finder,
+    /// 테더링 주소를 마지막으로 돌려준 때.
+    tethered: Mutex<Option<Instant>>,
 }
 
 impl Pairing {
     pub fn start(pc: Arc<Pc>) -> io::Result<Pairing> {
-        Ok(Pairing { code: PairingCode::new(pc.identity.id), finder: Finder::start()?, pc })
+        Ok(Pairing { code: PairingCode::new(pc.identity.id), finder: Finder::start()?, pc, tethered: Mutex::default() })
     }
 
     /// QR 코드에 담을 글자.
@@ -66,10 +70,18 @@ impl Pairing {
         self.code.text()
     }
 
-    /// 코드를 읽었다고 알린 폰의 주소.
+    /// 코드를 읽었다고 알린 폰의 주소. 테더링한 폰은 알림이 오지 않을 수 있어 항상 넣음.
     pub fn found(&self) -> Vec<SocketAddr> {
         let hint = self.code.hint();
-        self.finder.phones().into_iter().filter(|f| f.pair.as_deref() == Some(&hint)).flat_map(|f| f.addrs).collect()
+        let found = self.finder.phones().into_iter().filter(|f| f.pair.as_deref() == Some(&hint)).flat_map(|f| f.addrs);
+        let mut found: Vec<_> = found.collect();
+        // 코드를 읽었는지는 접속해야 알 수 있으므로 너무 자주 하지 않음.
+        let mut last = self.tethered.lock().unwrap();
+        if last.is_none_or(|at| at.elapsed() >= TETHER_INTERVAL) {
+            *last = Some(Instant::now());
+            found.extend(tether::phones());
+        }
+        found
     }
 
     /// 코드를 읽은 폰이면 등록할 정보를 돌려줌. 아직 읽지 않았으면 `None`.

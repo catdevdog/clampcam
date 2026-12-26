@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""모의 폰과 PC 도구로 Wi-Fi 등록, 연결, 케이블을 꽂고 뽑을 때의 전환을 확인.
+"""모의 폰과 PC 도구로 Wi-Fi 등록, 연결, 케이블이나 USB 테더링으로 오가는 전환을 확인.
 
 준비: cargo build --release, android에서 ./gradlew :fakephone:installDist, ffmpeg, java
 사용: scripts/wifi.py [PC 도구 실행 파일]
@@ -124,6 +124,43 @@ class Cable:
                 pass
 
 
+class Tether:
+    """폰이 USB 테더링으로 연결됐을 때 생기는 주소를 흉내 냄."""
+
+    def __init__(self, phone_port: int) -> None:
+        self.phone_port = phone_port
+        self.links: list[socket.socket] = []
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        self.on = False
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self) -> None:
+        while True:
+            pc, _ = self.server.accept()
+            if not self.on:
+                pc.close()
+                continue
+            phone = socket.create_connection(("127.0.0.1", self.phone_port))
+            for s in (pc, phone):
+                s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self.links += [pc, phone]
+            for a, b in ((pc, phone), (phone, pc)):
+                threading.Thread(target=Cable.copy, args=(a, b), daemon=True).start()
+
+    def plug(self) -> None:
+        self.on = True
+
+    def unplug(self) -> None:
+        self.on = False
+        links, self.links = self.links, []
+        for s in links:
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
 def qr_image(drawn: str) -> bytes:
     """터미널에 나온 QR 코드를 카메라로 찍은 것처럼 그림으로 만듦."""
     tops = {"█": (1, 1), "▀": (1, 0), "▄": (0, 1), " ": (0, 0)}
@@ -200,7 +237,15 @@ def main() -> None:
             )
             check("등록하지 않은 PC 거부", "등록되어 있지 않습니다" in stranger.stderr, stranger.stderr.splitlines()[0])
 
-            swap(cable, env, folder)
+            swap("케이블", cable, "USB로", SWAPS, env, folder)
+
+            # USB 테더링
+            _, port, _ = log.wait(r"Wi-Fi 대기 중: \S+:(\d+)")
+            tether = Tether(int(port[1]))
+            tethered = {**env, "CLAMPCAM_TETHER": f"127.0.0.1:{tether.port}"}
+            swap("테더링", tether, "USB 테더링으로", 5, tethered, folder)
+            saved = json.loads((folder / "pc/phones.json").read_text(encoding="utf-8"))[0]["addr"]
+            check("Wi-Fi 주소를 테더링 주소로 덮지 않음", not saved.endswith(f":{tether.port}"), "유지")
 
             tell("forget")
             log.wait("등록한 PC 0대")
@@ -211,8 +256,8 @@ def main() -> None:
     sys.exit(failed)
 
 
-def swap(cable: Cable, env: dict, folder: Path, limit: float = 1) -> None:
-    """받는 동안 케이블을 뽑고 꽂기를 반복하며, 영상이 멈춘 시간을 잼."""
+def swap(kind: str, cable: Cable | Tether, usb: str, count: int, env: dict, folder: Path, limit: float = 1) -> None:
+    """받는 동안 케이블이나 테더링을 끊고 잇기를 반복하며, 영상이 멈춘 시간을 잼."""
     cable.plug()
     pauses = Pauses()
     pc = subprocess.Popen([PC, "receive", "--out", "-"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -227,15 +272,15 @@ def swap(cable: Cable, env: dict, folder: Path, limit: float = 1) -> None:
 
     threading.Thread(target=save, daemon=True).start()
     log = Log(io_text(pc.stderr))
-    seen, _, _ = log.wait("USB로 연결됨")
+    seen, _, _ = log.wait(f"{usb} 연결됨")
     log.wait("송출 중", seen)
     time.sleep(1)
-    gaps: dict[str, list[float]] = {"뽑을 때": [], "꽂을 때": []}
-    for _ in range(SWAPS):
-        for name, act, path in (("뽑을 때", cable.unplug, "Wi-Fi"), ("꽂을 때", cable.plug, "USB")):
+    gaps: dict[str, list[float]] = {"끊을 때": [], "이을 때": []}
+    for _ in range(count):
+        for name, act, path in (("끊을 때", cable.unplug, "Wi-Fi로"), ("이을 때", cable.plug, usb)):
             began = time.perf_counter()
             act()
-            seen, _, _ = log.wait(f"{path}로 연결됨", seen)
+            seen, _, _ = log.wait(f"{path} 연결됨", seen)
             time.sleep(0.6)
             times = [began, *(t for t in list(arrivals) if t >= began - 0.05), time.perf_counter()]
             gap, start = max((b - a, a) for a, b in zip(times, times[1:]))
@@ -247,11 +292,11 @@ def swap(cable: Cable, env: dict, folder: Path, limit: float = 1) -> None:
     for name, found in gaps.items():
         found.sort()
         middle = found[len(found) // 2]
-        check(f"케이블 {name} 멈춤", found[-1] <= limit, f"{len(found)}번, 가운데 {middle * 1000:.0f}ms, 최대 {found[-1] * 1000:.0f}ms")
+        check(f"{kind} {name} 멈춤", found[-1] <= limit, f"{len(found)}번, 가운데 {middle * 1000:.0f}ms, 최대 {found[-1] * 1000:.0f}ms")
     frames, errors = decode(out)
-    check("전환하는 동안 수신 유지", alive, f"{frames}프레임")
+    check(f"{kind} 전환하는 동안 수신 유지", alive, f"{frames}프레임")
     # 끊긴 순간의 프레임은 잘렸을 수 있지만, 그 뒤는 키프레임부터 다시 시작함.
-    check("전환 뒤 화면 깨짐", not errors, errors.strip()[:300] or "없음")
+    check(f"{kind} 전환 뒤 화면 깨짐", not errors, errors.strip()[:300] or "없음")
 
 
 def io_text(stream):

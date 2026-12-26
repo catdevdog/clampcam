@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use clampcam_core::adb::{Adb, DeviceState, Problem};
 use clampcam_core::identity::Store;
-use clampcam_core::link::{this_pc, Link, Links, Ways};
+use clampcam_core::link::{this_pc, Link, Links, Route, Ways};
 use clampcam_core::message::{Start, State};
 use clampcam_core::pair::parse_addr;
 use clampcam_core::receive::{receive, End, Event, Remote};
@@ -40,7 +40,7 @@ Clampcam: Android 폰을 PC 카메라로 사용하는 터미널 도구
   clampcam-cli receive [옵션]   수신 상태만 표시하거나 저장
 
 옵션:
-  --usb, --wifi       한 가지 방법으로만 연결. 기본값은 USB를 먼저 쓰고, 없으면 Wi-Fi
+  --usb, --wifi       한 가지 방법으로만 연결. 기본값은 USB를 먼저 쓰고, 없으면 USB 테더링, Wi-Fi 순서
   --serial <번호>     사용할 USB 폰 (여러 대일 때)
   --addr <주소:포트>  pair에서는 폰을 자동으로 찾지 못할 때 폰에 표시된 주소.
                       그 밖에는 adb 없이 직접 접속 (테스트용)
@@ -292,9 +292,13 @@ fn explain(e: &(dyn Error + 'static)) -> String {
 }
 
 fn print_link(link: &Link) {
-    let path = if link.wireless() { "Wi-Fi" } else { "USB" };
+    let path = match link.route {
+        Route::Cable => "USB로",
+        Route::Tether => "USB 테더링으로",
+        Route::Wifi => "Wi-Fi로",
+    };
     let phone = &link.session.phone;
-    eprintln!("{}에 {path}로 연결됨 (앱 {})", phone.name, phone.app);
+    eprintln!("{}에 {path} 연결됨 (앱 {})", phone.name, phone.app);
 }
 
 fn print_state(s: &State) {

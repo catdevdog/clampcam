@@ -12,6 +12,7 @@ pub mod receive;
 pub mod session;
 pub mod stats;
 mod stream;
+pub mod tether;
 pub mod trouble;
 
 /// 폰이 대기하는 추상 유닉스 소켓 이름.

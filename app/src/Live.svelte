@@ -60,7 +60,8 @@
         }}
       ></canvas>
     </div>
-    {#if note}<p class="note" role="status">{note}</p>{/if}
+    {#if note}<p class="note" role="status">{note}</p>
+    {:else if link?.internet}<p class="note" role="status">{t.tether_internet}</p>{/if}
   </div>
 </main>
 

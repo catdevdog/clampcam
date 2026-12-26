@@ -49,6 +49,13 @@ jobs:
           name: app-screens
           path: app/test/out/*.png
           retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: app-dist
+          path: app/dist
+          if-no-files-found: error
+          retention-days: 1
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: cargo build --locked --release --workspace
@@ -202,7 +209,7 @@ jobs:
           - { name: Windows Server 2025, os: windows-latest }
           - { name: Windows 11, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       PYTHONUTF8: 1
     steps:
@@ -240,6 +247,16 @@ jobs:
         with:
           name: clampcam-windows
           path: package
+      # 카메라 DLL은 Windows의 카메라 서비스와 앱이 함께 불러오므로, ARM에서는 둘 다 ARM용이어야 함.
+      - if: runner.arch == 'ARM64'
+        uses: actions/download-artifact@v8
+        with:
+          name: app-dist
+          path: app/dist
+      - if: runner.arch == 'ARM64'
+        run: |
+          cargo build --locked --release -p clampcam-app
+          Copy-Item target/release/clampcam.exe, target/release/clampcam_vcam.dll package
       - run: pip install playwright==1.66.1
       - run: python scripts/app.py package/clampcam.exe target/release/examples/capture.exe app-shots
       - uses: actions/upload-artifact@v7

@@ -175,7 +175,7 @@ fn run<E: From<Trouble>>(
                 // 이미 시작을 요청해 둔 연결이 있으면 그대로 씀.
                 let other = match next.take() {
                     Some(found) => Some(found),
-                    None => links.reopen(&link.session).filter(|l| remote.start_on(&l.session).is_ok()),
+                    None => links.reopen(&link).filter(|l| remote.start_on(&l.session).is_ok()),
                 };
                 match (other, why) {
                     (Some(other), _) => {

@@ -170,13 +170,15 @@ private class FileCamera(private val clips: Map<String, Clip>) : Camera {
             sink.config(clip.config)
             val began = System.nanoTime()
             // 시험에서 PC에 나온 시각과 비교해 지연을 잼.
-            println("재생 시작: $began")
+            println("재생 시작: $began, ${began}부터")
             var index = 0
             var shown = 0L
             while (running === Thread.currentThread()) {
                 if (wantKeyframe) {
                     wantKeyframe = false
                     while (!units[index].key) index = (index + 1) % units.size
+                    // 건너뛴 만큼 일찍 시작한 것과 같음.
+                    println("재생 시작: ${began + (shown - index) * 1_000_000_000L / request.fps}, ${System.nanoTime()}부터")
                 }
                 val unit = units[index]
                 sink.frame(nowUs(), unit.key, ByteBuffer.wrap(unit.data))

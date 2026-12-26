@@ -91,7 +91,7 @@ class WifiHost(
             input = link.socket.inputStream,
             output = link.socket.outputStream,
             hello = book.sign(hello(), link.pcId),
-            route = Route.WIFI,
+            route = if (tetherAddress(link.socket.localAddress) != null) Route.USB else Route.WIFI,
             hub = hub,
             clockUs = clockUs,
             pcId = link.pcId,

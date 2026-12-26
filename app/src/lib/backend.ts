@@ -52,7 +52,14 @@ export type View = {
   version: string;
   camera: CameraState;
   phase: 'searching' | 'linked' | 'lost' | 'stopped';
-  link: { phone: string; wireless: boolean; lenses: Lens[]; state: Streaming | null } | null;
+  link: {
+    phone: string;
+    route: 'cable' | 'tether' | 'wifi';
+    /** 테더링 때문에 PC의 인터넷이 폰을 거쳐 나감. */
+    internet: boolean;
+    lenses: Lens[];
+    state: Streaming | null;
+  } | null;
   usb: Issue | null;
   wifi: Issue | null;
   stream: Issue | null;

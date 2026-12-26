@@ -7,11 +7,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clampcam_core::adb::Adb;
 use clampcam_core::identity::{Id, Store};
-use clampcam_core::link::{this_pc, Link, Links, Ways};
+use clampcam_core::link::{this_pc, Link, Links, Route, Ways};
 use clampcam_core::message::{Set, Start, State};
 use clampcam_core::pair::{parse_addr, Pairing};
 use clampcam_core::receive::{receive, End, Event, Remote};
-use clampcam_core::session::{ConnectError, Pc};
+use clampcam_core::session::{ConnectError, Path, Pc};
+use clampcam_core::tether::carries_internet;
 use clampcam_core::trouble::Trouble;
 use qrcode::{Color, EcLevel, QrCode};
 use serde::Serialize;
@@ -258,7 +259,7 @@ impl Engine {
         self.store.forget(id).map_err(|e| e.to_string())?;
         self.refresh_phones();
         // 케이블로 쓰는 중이면 등록과 상관없이 계속 쓸 수 있음.
-        if self.view.lock().unwrap().link.as_ref().is_some_and(|l| l.wireless) {
+        if self.view.lock().unwrap().link.as_ref().is_some_and(|l| l.route != Route::Cable) {
             self.leave.store(true, SeqCst);
         }
         Ok(())
@@ -451,12 +452,20 @@ impl Engine {
             match event {
                 Event::Linked(link) => {
                     let phone = &link.session.phone;
-                    let path = if link.wireless() { "Wi-Fi" } else { "USB" };
-                    self.log.add(&format!("{}에 {path}로 연결됨 (앱 {})", phone.name, phone.app));
+                    let path = match link.route {
+                        Route::Cable => "USB로",
+                        Route::Tether => "USB 테더링으로",
+                        Route::Wifi => "Wi-Fi로",
+                    };
+                    self.log.add(&format!("{}에 {path} 연결됨 (앱 {})", phone.name, phone.app));
                     self.refresh_phones();
                     let new = Linked {
                         phone: phone.name.clone(),
-                        wireless: link.wireless(),
+                        route: link.route,
+                        internet: match link.session.path {
+                            Path::Network(addr, _) if link.route == Route::Tether => carries_internet(addr),
+                            _ => false,
+                        },
                         lenses: phone.lenses.clone(),
                         state: None,
                     };

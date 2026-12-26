@@ -47,7 +47,7 @@ const streaming = {
   zoom: 1, ev: 0, focus_lock: false, wb_lock: false, torch: false,
 };
 const link = {
-  phone: 'Galaxy S24', wireless: false, state: streaming,
+  phone: 'Galaxy S24', route: 'cable', internet: false, state: streaming,
   lenses: [lens('back'), lens('front', { torch: false, focus_lock: false, max_fps: 30 })],
 };
 const linked = { ...base, phase: 'linked', link };
@@ -76,6 +76,7 @@ const SCREENS = {
   'camera-denied': { ...base, ...none, camera: 'denied' },
   'camera-unsupported': { ...base, ...none, camera: 'unsupported' },
   'camera-failed': { ...base, ...none, camera: { failed: '0xC00D36B2' } },
+  'tether': { ...base, usb: issue('debugging_off', phone), qr },
   'allow': { ...base, usb: issue('unauthorized', phone) },
   'debugging': { ...base, usb: issue('debugging_off', phone) },
   'app-missing': { ...base, usb: issue('app_missing', phone) },
@@ -83,7 +84,8 @@ const SCREENS = {
   'camera-in-use': { ...base, stream: issue('camera_in_use') },
   'unknown': { ...base, usb: issue('adb_failed', { detail: "adb: error: cannot connect to daemon" }) },
   'live': live(),
-  'live-wifi-front': { ...live(), link: { ...link, wireless: true, state: { ...streaming, lens: 'front', zoom: 2.4, ev: -0.6, wb_lock: true } } },
+  'live-wifi-front': { ...live(), link: { ...link, route: 'wifi', state: { ...streaming, lens: 'front', zoom: 2.4, ev: -0.6, wb_lock: true } } },
+  'live-tether': { ...live(), link: { ...link, route: 'tether', internet: true } },
   'preview': { ...linked, on: false },
   'preview-no-camera': { ...linked, camera: 'unsupported' },
   'opening': { ...linked, link: { ...link, state: null } },
@@ -94,6 +96,7 @@ const SCREENS = {
 /** 그림을 찍기 전에 누를 것. */
 const FIRST = {
   'camera-unsupported': null,
+  'tether': async (page) => page.locator('.actions button').first().click(),
   'preview-no-camera': async (page) => page.locator('.actions button').last().click(),
   'settings': async (page) => page.locator('header button').click(),
 };
@@ -136,6 +139,32 @@ const clipped = () => {
   return found;
 };
 
+/** Tab만 눌러서 닿지 않거나, 닿아도 화면 밖에 있거나, 어디인지 보이지 않는 것. */
+async function unreachable(page) {
+  const count = await page.evaluate(() => {
+    const all = (document.querySelector('dialog[open]') ?? document).querySelectorAll('button, input');
+    const usable = [...all].filter((e) => !e.disabled && e.checkVisibility());
+    for (const e of usable) e.dataset.left = '';
+    return usable.length;
+  });
+  const hidden = [];
+  for (let i = 0; i < count + 2; i++) {
+    await page.keyboard.press('Tab');
+    const bad = await page.evaluate(() => {
+      const e = document.activeElement;
+      if (!('left' in e.dataset)) return null;
+      delete e.dataset.left;
+      const { top, bottom } = e.getBoundingClientRect();
+      // 슬라이더는 손잡이에 테두리가 생김.
+      const marked = e.type === 'range' || getComputedStyle(e).outlineStyle !== 'none';
+      return top < -1 || bottom > innerHeight + 1 || !marked ? e.textContent.trim() || e.id : null;
+    });
+    if (bad) hidden.push(`Tab으로 가도 보이지 않음: ${bad}`);
+  }
+  const left = await page.evaluate(() => [...document.querySelectorAll('[data-left]')].map((e) => e.textContent.trim() || e.id));
+  return [...hidden, ...left.map((l) => `Tab으로 닿지 않음: ${l}`)];
+}
+
 async function look(options, folder) {
   const s = await open(options);
   await s.page.evaluate(axe);
@@ -163,6 +192,7 @@ async function look(options, folder) {
       if (['region', 'landmark-one-main'].includes(v.id)) continue;
       problems.push(`${where}: ${v.id} ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
     }
+    for (const p of await unreachable(s.page)) problems.push(`${where}: ${p}`);
   }
   await s.close();
 }
@@ -351,7 +381,7 @@ async function behave() {
 await Promise.all([
   look({ name: '한국어' }, 'ko'),
   look({ name: '어두운 화면', colorScheme: 'dark' }, 'dark'),
-  look({ name: '영어', locale: 'en-US' }, 'en'),
+  look({ name: '영어', locale: 'en-US', viewport: { width: 1200, height: 780 } }, 'en'),
   // 창을 가장 작게 했을 때. 배율 150%인 노트북에서도 이 정도가 됨.
   look({ name: '작은 창', locale: 'en-US', viewport: { width: 720, height: 560 } }, 'small'),
 ]);

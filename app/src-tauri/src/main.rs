@@ -191,10 +191,12 @@ fn main() -> ExitCode {
             }
             app.manage(App { engine, asking: AtomicBool::new(false) });
             // 내용이 준비되면 보여 줌. 먼저 보여 주면 흰 화면이 번쩍임.
+            let (width, height) = first_size(app.handle());
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Clampcam")
-                .inner_size(1120.0, 780.0)
+                .inner_size(width, height)
                 .min_inner_size(720.0, 560.0)
+                .center()
                 .visible(false)
                 .build()?;
             let handle = app.handle().clone();
@@ -224,6 +226,13 @@ fn main() -> ExitCode {
         _ => {}
     });
     ExitCode::SUCCESS
+}
+
+/// 처음 여는 창의 크기. 작은 노트북에서 화면을 벗어나지 않게 함.
+fn first_size(app: &AppHandle) -> (f64, f64) {
+    let room = app.primary_monitor().ok().flatten().map(|m| m.work_area().size.to_logical::<f64>(m.scale_factor()));
+    // 제목 줄이 들어갈 자리를 남김.
+    room.map_or((1200.0, 780.0), |r| (1200f64.min(r.width - 40.0), 780f64.min(r.height - 60.0)))
 }
 
 fn record_panics(engine: Arc<Engine>) {

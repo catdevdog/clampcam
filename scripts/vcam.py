@@ -215,16 +215,16 @@ def main() -> None:
         camera = UserProcess([Path(clampcam).resolve(), "camera", "--addr", f"127.0.0.1:{port}"], tmp)
         try:
             camera.wait_for("송출 중")
-            began = int(phone.wait_for(r"재생 시작: (\d+)")[1]) / 1e9
+            phone.wait_for("재생 시작")
             if minutes:
-                long_run(Capture(captures[0], (1920, 1080), 30, minutes * 60, tmp), camera.pid, began)
+                long_run(Capture(captures[0], (1920, 1080), 30, minutes * 60, tmp), camera.pid, phone)
             else:
                 for exe in captures:
                     for size, fps in [((1920, 1080), 30), ((1280, 720), 30), ((640, 360), 30), ((1920, 1080), 60)]:
-                        normal(Capture(exe, size, fps, 5, tmp), f"{Path(exe).stem} {size[1]}p{fps}", began)
+                        normal(Capture(exe, size, fps, 5, tmp), f"{Path(exe).stem} {size[1]}p{fps}", phone)
                 pair = [Capture(captures[i % len(captures)], (1920, 1080), 30, 5, tmp, "shared") for i in (0, 1)]
                 for i, c in enumerate(pair):
-                    normal(c, f"두 앱 동시에, {i + 1}번", began)
+                    normal(c, f"두 앱 동시에, {i + 1}번", phone)
                 switch_lens(captures[0], phone, tmp)
                 phone = reconnect(captures[0], phone, video, port, tmp)
                 stop_on_phone(captures[0], phone, camera, tmp)
@@ -257,7 +257,7 @@ def reopen(command: list, captures: list[str], times: int, tmp: Path) -> None:
     check("켜자마자 열기", good == times, f"{good}/{times}")
 
 
-def long_run(capture: Capture, pid: int, began: float) -> None:
+def long_run(capture: Capture, pid: int, phone: Process) -> None:
     capture.process.wait_for("첫 프레임까지")
     pids = {"clampcam-cli.exe": pid, "카메라 서비스": service_pid()}
     start, before = time.monotonic(), {k: cpu_seconds(p) for k, p in pids.items()}
@@ -265,10 +265,10 @@ def long_run(capture: Capture, pid: int, began: float) -> None:
     span = time.monotonic() - start
     for name, p in pids.items():
         print(f"      {name} CPU: 코어 하나의 {(cpu_seconds(p) - before[name]) / span * 100:.1f}%", flush=True)
-    normal(capture, f"{capture.seconds // 60}분 연속", began)
+    normal(capture, f"{capture.seconds // 60}분 연속", phone)
 
 
-def normal(capture: Capture, name: str, began: float) -> None:
+def normal(capture: Capture, name: str, phone: Process) -> None:
     frames = capture.frames()
     if not frames:
         return
@@ -286,7 +286,10 @@ def normal(capture: Capture, name: str, began: float) -> None:
     skipped, allowed = sum(s - 1 for s in steps if s > 1), max(3, len(frames) // 1000) + int(pause * FPS)
     gap = max(b[0] - a[0] for a, b in zip(frames, frames[1:]))
     # 앱이 받은 시각과, 모의 폰이 그 프레임을 보낸 시각의 차이.
-    late = sorted(((at - began) * FPS - n) % LOOP / FPS * 1000 for at, n, _ in frames if n is not None)
+    # 전송이 밀리면 폰은 다음 키프레임으로 건너뛰므로 기준 시각이 바뀜.
+    starts = [(int(m[2]) / 1e9, int(m[1]) / 1e9) for l in phone.lines if (m := re.match(r"재생 시작: (\d+), (\d+)부터", l))]
+    began = lambda at: max((s for s in starts if s[0] <= at), default=starts[0])[1]
+    late = sorted(((at - began(at)) * FPS - n) % LOOP / FPS * 1000 for at, n, _ in frames if n is not None)
     p50, p95 = late[len(late) // 2], late[len(late) * 95 // 100]
     worst = max(abs(a - b) for f in frames for a, b in zip(f[2], [x for c in COLOURS for x in c]))
     check(f"{name} 화면 내용", len(good) == len(frames), f"{len(good)}/{len(frames)}, 색 오차 최대 {worst}")

@@ -1,6 +1,9 @@
 package app.clampcam
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
@@ -10,6 +13,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.util.AtomicFile
 import android.util.Log
+import androidx.core.content.ContextCompat
 import app.clampcam.link.Identity
 import app.clampcam.link.PairedPc
 import app.clampcam.link.PairingCode
@@ -19,6 +23,7 @@ import app.clampcam.link.PhoneHub
 import app.clampcam.link.SERVICE_TYPE
 import app.clampcam.link.WIFI_PORT
 import app.clampcam.link.WifiHost
+import app.clampcam.link.tetherAddress
 import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
@@ -31,12 +36,15 @@ import kotlin.random.Random
 private const val TAG = "Clampcam"
 private const val PAIRING_LIMIT_MIN = 5L
 
+/** 공개된 이름은 아니지만 Android 10부터 계속 쓰이는 알림. */
+private const val TETHER_STATE = "android.net.conn.TETHER_STATE_CHANGED"
+
 /** 화면에 보여 줄 Wi-Fi 상태. */
 data class WifiState(
     val pcs: List<PairedPc> = emptyList(),
     /** QR 코드를 읽고 PC를 기다리는 중. */
     val waiting: Boolean = false,
-    /** PC에 직접 입력할 수 있는 주소. 네트워크에 연결되어 있지 않으면 null. */
+    /** PC에 직접 입력할 수 있는 주소. Wi-Fi도 USB 테더링도 쓰지 않으면 null. */
     val address: String? = null,
 )
 
@@ -73,7 +81,7 @@ private fun AtomicFile.save(text: String) {
  * 등록한 PC가 있거나 등록하는 중일 때만 접속을 받고 네트워크에 알림.
  */
 class WifiLink(
-    context: Context,
+    private val context: Context,
     private val identity: Identity,
     private val hub: PhoneHub,
     private val hello: () -> PhoneHello,
@@ -99,6 +107,7 @@ class WifiLink(
     private var advertised: NsdManager.RegistrationListener? = null
     private var expiry: ScheduledFuture<*>? = null
     private var address: String? = null
+    private var tether: String? = null
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
@@ -108,12 +117,25 @@ class WifiLink(
         override fun onLost(network: Network) = setAddress(null)
     }
 
+    private val tetherReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = onWorker {
+            val found = tetherAddress()
+            if (found != tether) {
+                tether = found
+                refresh()
+            }
+        }
+    }
+
     init {
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
             .build()
         networks.registerNetworkCallback(request, callback)
+        ContextCompat.registerReceiver(
+            context, tetherReceiver, IntentFilter(TETHER_STATE), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         update()
     }
 
@@ -140,6 +162,7 @@ class WifiLink(
 
     fun close() {
         networks.unregisterNetworkCallback(callback)
+        context.unregisterReceiver(tetherReceiver)
         onWorker {
             expiry?.cancel(false)
             hide()
@@ -166,7 +189,7 @@ class WifiLink(
             }
         }
         val port = host?.port ?: WIFI_PORT
-        val shown = address?.let { if (port == WIFI_PORT) it else "$it:$port" }
+        val shown = (address ?: tether)?.let { if (port == WIFI_PORT) it else "$it:$port" }
         onState(WifiState(book.pcs, book.waiting != null, shown))
     }
 

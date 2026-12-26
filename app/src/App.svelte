@@ -76,6 +76,7 @@
   {:else if issue}
     <Trouble
       {...issue}
+      qr={view.qr}
       onother={() => {
         cableSkipped = issue.issue.code;
         cableHelp = false;

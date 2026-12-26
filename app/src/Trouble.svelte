@@ -2,12 +2,15 @@
   import GetApp from './GetApp.svelte';
   import Guide from './Guide.svelte';
   import PhoneArt from './PhoneArt.svelte';
+  import Tether from './Tether.svelte';
   import * as backend from './lib/backend';
   import { t } from './lib/text';
 
-  let { issue, cable, onother }: { issue: backend.Issue; cable: boolean; onother: () => void } = $props();
+  type Props = { issue: backend.Issue; qr: backend.View['qr']; cable: boolean; onother: () => void };
+  let { issue, qr, cable, onother }: Props = $props();
 
   let getting = $state(false);
+  let tethering = $state(false);
   const phone = $derived(issue.phone ?? 'Android');
 
   const words = $derived.by(() => {
@@ -55,6 +58,9 @@
     {:else if words[0] === t.unknown_title}
       <button class="primary" onclick={backend.retry}>{t.try_again}</button>
     {/if}
+    {#if issue.code === 'debugging_off' || issue.code === 'unauthorized'}
+      <button onclick={() => (tethering = true)}>{t.tether}</button>
+    {/if}
     {#if cable}<button onclick={onother}>{t.other_way}</button>{/if}
   {/snippet}
   {#snippet art()}
@@ -62,4 +68,5 @@
   {/snippet}
 </Guide>
 
+{#if tethering}<Tether {qr} onclose={() => (tethering = false)} />{/if}
 {#if getting}<GetApp onclose={() => (getting = false)} />{/if}

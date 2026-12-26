@@ -42,12 +42,12 @@
       <strong>{view.link.phone}</strong>
       {#if view.phase === 'linked'}
         <span class="path">
-          {#if view.link.wireless}
+          {#if view.link.route === 'wifi'}
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M1.5 6.5a11 11 0 0 1 15 0M4 9.5a7.2 7.2 0 0 1 10 0M6.6 12.4a3.5 3.5 0 0 1 4.8 0" /><circle cx="9" cy="15" r="1" fill="currentColor" stroke="none" /></svg>
             {t.over_wifi}
           {:else}
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 1.5v4M12 1.5v4M4 5.5h10v3.5a5 5 0 0 1-10 0zM9 14v3" /></svg>
-            {t.over_usb}
+            {view.link.route === 'tether' ? t.over_tether : t.over_usb}
           {/if}
         </span>
       {/if}

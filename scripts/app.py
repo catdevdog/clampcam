@@ -23,6 +23,8 @@ from vcam import COLOURS, Capture, Process, UserProcess, check, cpu_seconds, mak
 from wifi import Cable
 
 DEBUG_PORT = 9222
+# 관리자로 실행한 앱의 WebView2는 환경 변수로 준 인자를 무시함.
+POLICY = r"SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
 CLASS = r"SOFTWARE\Classes\CLSID\{97209321-BB20-48C2-A2E9-C74DBBB23EA4}"
 TEXT = {
     "en": {
@@ -81,6 +83,14 @@ class App:
     def path(self, name: str, limit: float = 15) -> None:
         expect(self.page.locator(".facts")).to_contain_text(self.t[name], timeout=limit * 1000)
 
+    def canvas(self, width: int, limit: float = 15) -> None:
+        """미리보기가 이 너비로 재생될 때까지 기다림. 앱의 보안 정책 때문에 wait_for_function은 쓸 수 없음."""
+        until = time.monotonic() + limit
+        while (now := self.page.evaluate("document.querySelector('canvas')?.width")) != width:
+            if time.monotonic() > until:
+                raise TimeoutError(f"미리보기 너비가 {width}이 아니라 {now}")
+            time.sleep(0.05)
+
     def shot(self, name: str) -> None:
         self.page.screenshot(path=self.shots / f"{name}.png")
 
@@ -120,7 +130,11 @@ def seen(capture: Capture) -> list[tuple[float, str]]:
     flat = [v for c in COLOURS for v in c]
     mirrored = [v for c in reversed(COLOURS) for v in c]
     kinds: list[tuple[float, str]] = []
-    for at, _, colours in capture.frames():
+    frames = capture.frames()
+    for at, _, colours in frames:
+        # 첫 0.5초는 카메라가 켜지는 동안이므로 뺌.
+        if at < frames[0][0] + 0.5:
+            continue
         near = lambda want: all(abs(a - b) <= 6 for a, b in zip(colours, want))
         kind = "그대로" if near(flat) else "반전" if near(mirrored) else "안내"
         if not kinds or kinds[-1][1] != kind:
@@ -170,7 +184,7 @@ def use(app: App, phone: Process, cable: Cable, capture_exe: str, tmp: Path) -> 
     check("QR 코드로 등록하고 바로 송출", True, f"{time.monotonic() - began:.1f}초")
 
     # 미리보기가 실제로 재생됨
-    page.wait_for_function("document.querySelector('canvas')?.width === 1920")
+    app.canvas(1920)
     pixel = "(x) => { const c = document.querySelector('canvas'); return [...c.getContext('2d').getImageData(c.width * x, c.height * 0.7, 1, 1).data].slice(0, 3) }"
     reds = [page.evaluate(pixel, x) for x in (0.12, 0.38)]
     check("미리보기 재생", reds[0][0] > reds[0][2] + 80 and reds[1][1] > 120, f"색 {reds}")
@@ -205,7 +219,7 @@ def use(app: App, phone: Process, cable: Cable, capture_exe: str, tmp: Path) -> 
     check("줌이 폰에 전달됨", True, f"{float(found[1]):.2f}배, 화면 {zoom.get_attribute('aria-valuetext')}")
     app.button("front").click()
     phone.wait_for(r"State\(streaming=true, lens=front")
-    page.wait_for_function("document.querySelector('canvas')?.width === 1280")
+    app.canvas(1280)
     check("렌즈를 바꾸면 미리보기도 바뀜", True, "1920 → 1280")
     app.shot("5-front")
 
@@ -260,7 +274,8 @@ def main() -> None:
         cable = Cable(tmp, int(phone.wait_for(r"대기 중: (\d+)")[1]))
         os.environ["CLAMPCAM_HOME"] = str(tmp / "home")
         os.environ["CLAMPCAM_ADB"] = str(cable.adb)
-        os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={DEBUG_PORT}"
+        with winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, POLICY) as key:
+            winreg.SetValueEx(key, exe.name, 0, winreg.REG_SZ, f"--remote-debugging-port={DEBUG_PORT}")
         app = None
         try:
             # 관리자 권한을 묻는 창은 누를 수 없으므로 등록과 해제만 관리자로 실행함.
@@ -278,6 +293,8 @@ def main() -> None:
             print("폰 출력:", *phone.lines[-15:], sep="\n  ", flush=True)
             raise
         finally:
+            with winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, POLICY) as key:
+                winreg.DeleteValue(key, exe.name)
             if app and app.running():
                 subprocess.run(["taskkill", "/f", "/pid", str(app.pid)], stdout=subprocess.DEVNULL)
             phone.p.kill()

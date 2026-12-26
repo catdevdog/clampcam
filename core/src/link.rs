@@ -8,32 +8,43 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
+
 use crate::adb::{Adb, Device, Forward, Problem};
 use crate::find::Finder;
 use crate::identity::{Id, Phone, Store};
 use crate::session::{ConnectError, Path, Pc, Session};
+use crate::tether;
 use crate::trouble::Trouble;
 
 /// 네트워크에서 폰을 처음 찾는 데 주는 시간. 그 뒤로는 계속 찾고 있으므로 짧게 확인함.
 const FIND_FIRST: Duration = Duration::from_secs(4);
 const FIND_AGAIN: Duration = Duration::from_secs(1);
+/// 테더링으로도 연결할 수 있으면 Wi-Fi보다 먼저 시도하는 시간.
+const TETHER_FIRST: Duration = Duration::from_millis(500);
 /// 폰이 카메라를 켜 둔 채 기다려 주는 시간.
 const TAKEOVER_LIMIT: Duration = Duration::from_secs(3);
-/// Wi-Fi로 받는 동안 케이블이 꽂혔는지 확인하는 간격.
+/// Wi-Fi로 받는 동안 케이블이나 테더링으로 갈아탈 수 있는지 확인하는 간격.
 const CABLE_INTERVAL: Duration = Duration::from_secs(2);
 /// 이보다 빨리 답하지 못하는 주소는 다음 차례에 다시 시도함.
 const NETWORK_TIMEOUT: Duration = Duration::from_millis(1500);
 
 pub struct Link {
     pub session: Session,
+    pub route: Route,
     /// 연결하는 동안 유지해야 함.
     _forward: Option<Forward>,
 }
 
-impl Link {
-    pub fn wireless(&self) -> bool {
-        matches!(self.session.path, Path::Network(..))
-    }
+/// 영상이 오는 길.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Route {
+    /// USB 디버깅.
+    Cable,
+    /// USB 테더링.
+    Tether,
+    Wifi,
 }
 
 /// 이 PC의 정보. 처음이면 키를 만들어 저장함.
@@ -133,7 +144,7 @@ impl Links {
     /// `open_app`이면 폰에서 앱이 닫혀 있을 때 직접 열고, 그 전에 `opening`으로 폰의 이름을 알림.
     pub fn open(&self, open_app: bool, opening: impl FnOnce(&str)) -> Result<Link, Trouble> {
         if let Some(addr) = self.ways.addr {
-            return Ok(Link { session: connect_cable(&self.pc, addr)?, _forward: None });
+            return Ok(Link { session: connect_cable(&self.pc, addr)?, route: Route::Cable, _forward: None });
         }
         // 다른 곳에서 방금 등록했을 수 있으므로 매번 확인.
         let wifi = self.ways.wifi && self.registered()?;
@@ -153,21 +164,23 @@ impl Links {
     }
 
     /// 쓰던 폰에 다른 길로 다시 연결. 없으면 `None`.
-    pub(crate) fn reopen(&self, lost: &Session) -> Option<Link> {
+    pub(crate) fn reopen(&self, lost: &Link) -> Option<Link> {
         if self.ways.addr.is_some() {
             return None;
         }
-        let id = lost.phone.id?;
-        match lost.path {
-            Path::Cable(_) if self.ways.wifi => self.open_wifi(Some(id), TAKEOVER_LIMIT).ok(),
-            Path::Network(..) if self.ways.usb => cable_to(&self.pc, self.serial().as_deref(), id),
-            _ => None,
+        let id = lost.session.phone.id?;
+        let cable = || self.ways.usb.then(|| cable_to(&self.pc, self.serial().as_deref(), id)).flatten();
+        let network = || self.ways.wifi.then(|| self.open_wifi(Some(id), TAKEOVER_LIMIT).ok()).flatten();
+        match lost.route {
+            Route::Cable => network(),
+            Route::Tether => cable().or_else(network),
+            Route::Wifi => cable().or_else(|| self.ways.usb.then(|| tether_to(&self.pc, id)).flatten()),
         }
     }
 
-    /// Wi-Fi로 받는 동안 같은 폰이 케이블로 연결되면 알려 줌.
+    /// Wi-Fi로 받는 동안 같은 폰이 케이블이나 테더링으로 연결되면 알려 줌.
     pub(crate) fn watch_cable(&self, current: &Link) -> Option<CableWatch> {
-        let id = current.session.phone.id.filter(|_| self.ways.usb && current.wireless())?;
+        let id = current.session.phone.id.filter(|_| self.ways.usb && current.route == Route::Wifi)?;
         let (tx, found) = sync_channel(1);
         let (pc, serial) = (self.pc.clone(), self.serial());
         let alive = Arc::new(());
@@ -177,7 +190,7 @@ impl Links {
             if watched.strong_count() == 0 {
                 return;
             }
-            if let Some(link) = cable_to(&pc, serial.as_deref(), id) {
+            if let Some(link) = cable_to(&pc, serial.as_deref(), id).or_else(|| tether_to(&pc, id)) {
                 let _ = tx.send(link);
                 return;
             }
@@ -206,13 +219,15 @@ impl Links {
             }
             other => other?,
         };
-        Ok(Link { session, _forward: Some(forward) })
+        Ok(Link { session, route: Route::Cable, _forward: Some(forward) })
     }
 
     /// `only`가 있으면 그 폰만 찾음.
     fn open_wifi(&self, only: Option<Id>, limit: Duration) -> Result<Link, Trouble> {
         let phones: Vec<_> = self.store.phones()?.into_iter().filter(|p| only.is_none_or(|id| p.id == id)).collect();
-        let until = Instant::now() + limit;
+        let start = Instant::now();
+        let until = start + limit;
+        let tethered = tether::phones();
         // 폰이 닿지 않는 주소도 함께 알릴 수 있으므로, 모든 주소에 동시에 접속하고 먼저 된 것을 씀.
         let (tx, results) = channel();
         // 접속하는 중이면 None, 끝났으면 끝난 시각.
@@ -220,7 +235,10 @@ impl Links {
         let mut problem = None;
         loop {
             for phone in &phones {
-                for addr in self.addresses(phone) {
+                // 끊긴 연결을 잇는 중이면 빨리 되는 쪽을 씀.
+                let others = tethered.is_empty() || only.is_some() || start.elapsed() > TETHER_FIRST;
+                let addrs = if others { self.addresses(phone) } else { Vec::new() };
+                for addr in tethered.iter().copied().chain(addrs) {
                     let key = (phone.id, addr);
                     // 앱을 막 연 폰일 수 있으므로 거부한 주소도 잠시 뒤에 다시 시도함.
                     if tried.get(&key).is_some_and(|at| at.is_none_or(|at| at.elapsed() < Duration::from_secs(1))) {
@@ -239,11 +257,17 @@ impl Links {
                 match result {
                     Ok(session) => {
                         let name = session.phone.name.clone();
-                        self.store.remember(Phone { id: phone.id, name, addr: Some(addr) })?;
-                        return Ok(Link { session, _forward: None });
+                        let tether = tethered.contains(&addr);
+                        // 테더링 주소는 다음에 Wi-Fi로 찾을 때 쓸모가 없음.
+                        let addr = if tether { phone.addr } else { Some(addr) };
+                        self.store.remember(Phone { id: phone.id, name, addr })?;
+                        let route = if tether { Route::Tether } else { Route::Wifi };
+                        return Ok(Link { session, route, _forward: None });
                     }
                     // 예전 주소를 다른 기기가 쓰고 있을 수 있음.
                     Err(ConnectError::WrongPhone) => {}
+                    // 등록한 다른 폰이거나, 폰이 아닌 USB 장치일 수 있음.
+                    Err(_) if tethered.contains(&addr) => {}
                     Err(error) => {
                         // 기다려도 나아지지 않는 문제. 다른 폰이 있으면 그 폰은 될 수 있음.
                         let settled = matches!(
@@ -297,5 +321,12 @@ fn cable_to(pc: &Pc, serial: Option<&str>, id: Id) -> Option<Link> {
     let device = choose(&adb, serial, false).ok()?;
     let forward = adb.forward(&device.serial).ok()?;
     let session = connect_cable(pc, forward.addr()).ok()?;
-    (session.phone.id == Some(id)).then_some(Link { session, _forward: Some(forward) })
+    (session.phone.id == Some(id)).then_some(Link { session, route: Route::Cable, _forward: Some(forward) })
+}
+
+/// 테더링으로 연결된 폰이 `id`일 때만 연결.
+fn tether_to(pc: &Pc, id: Id) -> Option<Link> {
+    let connect = |addr| Session::connect(Path::Network(addr, id), pc, NETWORK_TIMEOUT).ok();
+    let session = tether::phones().into_iter().find_map(connect)?;
+    Some(Link { session, route: Route::Tether, _forward: None })
 }

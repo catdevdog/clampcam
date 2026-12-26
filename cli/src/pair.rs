@@ -10,6 +10,7 @@ use clampcam_core::identity::Store;
 use clampcam_core::link::this_pc;
 use clampcam_core::pair::{parse_addr, Pairing};
 use clampcam_core::session::ConnectError;
+use clampcam_core::tether;
 use qrcode::{Color, EcLevel, QrCode};
 
 use crate::{passed, Options, Result};
@@ -55,6 +56,8 @@ pub fn run(o: &Options) -> Result<()> {
                 // 주소를 직접 적었으면 아직 스캔하지 않은 폰이 접속을 거부하는 것이 정상.
                 Err(ConnectError::AppNotOpen) if o.addr == Some(addr) => {}
                 Err(ConnectError::NotRegistered) if typed == Some(addr) => {}
+                // 테더링 주소는 스캔하기 전부터 시도하므로 거부되는 것이 정상.
+                Err(_) if tether::phones().contains(&addr) => {}
                 Err(e) => {
                     let problem = e.to_string();
                     if problem != last_problem {
