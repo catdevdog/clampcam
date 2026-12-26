@@ -35,7 +35,9 @@ impl Activate {
 impl IMFActivate_Impl for Activate_Impl {
     fn ActivateObject(&self, iid: *const GUID, object: *mut *mut c_void) -> Result<()> {
         let mut source = self.source.lock().unwrap();
-        if source.is_none() {
+        // 이미 종료된 카메라는 다시 쓸 수 없으므로 새로 만듦.
+        let alive = source.as_ref().is_some_and(|s| unsafe { s.GetCharacteristics() }.is_ok());
+        if !alive {
             let new = Source::create(&self.attributes);
             log!("카메라 만듦: {:?}", new.as_ref().err());
             *source = Some(new?);

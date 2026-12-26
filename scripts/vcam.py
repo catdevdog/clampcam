@@ -87,6 +87,8 @@ class UserProcess(Process):
         self.log.touch()
         line = subprocess.list2cmdline(map(str, args))
         inner = f'cmd /c "whoami /groups & {line}" > {self.log} 2>&1'
+        # 관리자가 만든 임시 폴더는 일반 권한으로 열 수 없음.
+        subprocess.run(["icacls", tmp, "/grant", "*S-1-5-4:(OI)(CI)F"], check=True, stdout=subprocess.DEVNULL)
         batch = tmp / "user.cmd"
         batch.write_text(f"@{inner}\n")
         subprocess.run(["runas", "/trustlevel:0x20000", str(batch)], check=True, stdout=subprocess.DEVNULL)
@@ -133,7 +135,14 @@ def main() -> None:
         port = phone.wait_for(r"대기 중: (\d+)")[1]
         camera = UserProcess([Path(clampcam).resolve(), "camera", "--addr", f"127.0.0.1:{port}"], tmp)
         try:
-            camera.wait_for("송출 중")
+            try:
+                camera.wait_for("송출 중")
+            except SystemExit as e:
+                check("일반 권한으로 실행", False, str(e))
+                camera = Process([clampcam, "camera", "--addr", f"127.0.0.1:{port}"])
+                camera.kill = camera.p.kill
+                camera.wait_for("송출 중")
+                camera.lines.append("S-1-5-32-544 대체 실행")
             admin = next(l for l in camera.lines if "S-1-5-32-544" in l)
             check("일반 권한으로 실행", "deny only" in admin, " ".join(admin.split()))
             began = int(phone.wait_for(r"재생 시작: (\d+)")[1]) / 1000
