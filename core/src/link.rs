@@ -75,6 +75,8 @@ pub struct Links {
     finder: OnceLock<(Option<Finder>, Instant)>,
     ways: Ways,
     typed: Mutex<Option<SocketAddr>>,
+    /// USB 폰이 여러 대일 때 화면에서 고른 것.
+    picked: Mutex<Option<String>>,
 }
 
 /// 케이블이 꽂히기를 기다림. 버리면 멈춤.
@@ -96,7 +98,7 @@ impl Links {
             wifi: ways.wifi && ways.serial.is_none() && ways.addr.is_none(),
             ..ways
         };
-        let links = Links { pc, store, finder: OnceLock::new(), ways, typed: Mutex::default() };
+        let links = Links { pc, store, finder: OnceLock::new(), ways, typed: Mutex::default(), picked: Mutex::default() };
         if links.ways.wifi && links.registered()? {
             links.finder();
         } else if links.ways.wifi && !links.ways.usb {
@@ -108,6 +110,15 @@ impl Links {
     /// 폰을 자동으로 찾지 못할 때 사용자가 적은 주소. 등록한 폰인지는 접속할 때 확인함.
     pub fn try_address(&self, addr: Option<SocketAddr>) {
         *self.typed.lock().unwrap() = addr;
+    }
+
+    /// USB 폰이 여러 대면 이 폰을 씀. 뽑으면 남은 폰을 씀.
+    pub fn pick(&self, serial: String) {
+        *self.picked.lock().unwrap() = Some(serial);
+    }
+
+    fn serial(&self) -> Option<String> {
+        self.ways.serial.clone().or_else(|| self.picked.lock().unwrap().clone())
     }
 
     fn registered(&self) -> io::Result<bool> {
@@ -149,7 +160,7 @@ impl Links {
         let id = lost.phone.id?;
         match lost.path {
             Path::Cable(_) if self.ways.wifi => self.open_wifi(Some(id), TAKEOVER_LIMIT).ok(),
-            Path::Network(..) if self.ways.usb => cable_to(&self.pc, self.ways.serial.as_deref(), id),
+            Path::Network(..) if self.ways.usb => cable_to(&self.pc, self.serial().as_deref(), id),
             _ => None,
         }
     }
@@ -158,7 +169,7 @@ impl Links {
     pub(crate) fn watch_cable(&self, current: &Link) -> Option<CableWatch> {
         let id = current.session.phone.id.filter(|_| self.ways.usb && current.wireless())?;
         let (tx, found) = sync_channel(1);
-        let (pc, serial) = (self.pc.clone(), self.ways.serial.clone());
+        let (pc, serial) = (self.pc.clone(), self.serial());
         let alive = Arc::new(());
         let watched = Arc::downgrade(&alive);
         thread::spawn(move || loop {
@@ -176,14 +187,13 @@ impl Links {
 
     fn open_usb(&self, open_app: bool, opening: impl FnOnce(&str)) -> Result<Link, Trouble> {
         let adb = Adb::find()?;
-        let device = adb.choose(self.ways.serial.as_deref())?;
-        let Device { serial, .. } = &device;
-        let forward = adb.forward(serial)?;
+        let device = choose(&adb, self.serial().as_deref(), self.ways.serial.is_some())?;
+        let forward = adb.forward(&device.serial)?;
         let connect = || connect_cable(&self.pc, forward.addr());
         let session = match connect() {
             Err(ConnectError::AppNotOpen) if open_app => {
                 opening(device.label());
-                adb.open_app(serial)?;
+                adb.open_app(&device)?;
                 let until = Instant::now() + Duration::from_secs(8);
                 loop {
                     match connect() {
@@ -273,10 +283,18 @@ fn connect_cable(pc: &Pc, addr: SocketAddr) -> Result<Session, ConnectError> {
     Session::connect(Path::Cable(addr), pc, Duration::from_secs(3))
 }
 
+/// `must`가 아니면 그 폰이 없을 때 남은 폰을 씀.
+fn choose(adb: &Adb, serial: Option<&str>, must: bool) -> Result<Device, Problem> {
+    match adb.choose(serial) {
+        Err(Problem::NotFound { .. }) if !must => adb.choose(None),
+        other => other,
+    }
+}
+
 /// 케이블로 연결된 폰이 `id`일 때만 연결.
 fn cable_to(pc: &Pc, serial: Option<&str>, id: Id) -> Option<Link> {
     let adb = Adb::find().ok()?;
-    let device = adb.choose(serial).ok()?;
+    let device = choose(&adb, serial, false).ok()?;
     let forward = adb.forward(&device.serial).ok()?;
     let session = connect_cable(pc, forward.addr()).ok()?;
     (session.phone.id == Some(id)).then_some(Link { session, _forward: Some(forward) })

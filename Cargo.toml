@@ -1,5 +1,7 @@
 [workspace]
-members = ["core", "cli", "vcam"]
+members = ["core", "cli", "vcam", "app/src-tauri"]
+# 창 앱은 화면을 먼저 빌드해야 하므로 따로 지정할 때만 빌드함.
+default-members = ["core", "cli", "vcam"]
 resolver = "2"
 
 [workspace.package]

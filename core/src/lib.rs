@@ -7,6 +7,7 @@ pub mod identity;
 pub mod link;
 pub mod message;
 pub mod pair;
+mod plugged;
 pub mod receive;
 pub mod session;
 pub mod stats;

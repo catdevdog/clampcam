@@ -1,0 +1,28 @@
+[package]
+name = "clampcam-app"
+description = "Clampcam PC 앱"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "clampcam"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", default-features = false }
+
+[dependencies]
+clampcam-core = { path = "../../core" }
+qrcode = { version = "0.15.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
+tauri-plugin-single-instance = "2.5"
+
+[dependencies.tauri]
+version = "2.13"
+default-features = false
+features = ["wry", "compression", "common-controls-v6", "custom-protocol", "x11"]
+
+[target.'cfg(windows)'.dependencies]
+clampcam-vcam = { path = "../../vcam" }
+windows-core = "0.101"

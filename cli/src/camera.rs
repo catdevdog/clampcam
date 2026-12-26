@@ -37,12 +37,9 @@ pub fn run(command: &str, o: &Options) -> Result<()> {
 
 /// 함께 배포되는 DLL.
 fn dll() -> Result<PathBuf> {
-    let path = std::env::current_exe()?.with_file_name(install::DLL);
-    if path.exists() {
-        Ok(path)
-    } else {
-        Err(format!("{}을 찾을 수 없습니다.\n받은 압축 파일을 모두 풀고 다시 실행하세요.", install::DLL).into())
-    }
+    install::bundled().ok_or_else(|| {
+        format!("{}을 찾을 수 없습니다.\n받은 압축 파일을 모두 풀고 다시 실행하세요.", install::DLL).into()
+    })
 }
 
 /// 권한이 없으면 관리자 권한으로 이 명령을 다시 실행함.

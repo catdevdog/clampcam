@@ -7,6 +7,8 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::identity::Store;
+use crate::plugged;
 use crate::{PHONE_ACTIVITY, PHONE_SOCKET};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,7 +44,11 @@ pub enum Problem {
     Offline { device: String },
     NoPermission,
     NotFound { serial: String },
-    Several(Vec<String>),
+    /// USB로 꽂혀 있지만 디버깅이 꺼진 것으로 보임.
+    DebuggingOff { device: String },
+    /// 폰에 Clampcam이 없음.
+    AppMissing { device: String },
+    Several(Vec<Device>),
 }
 
 impl Problem {
@@ -54,7 +60,9 @@ impl Problem {
             Problem::Unauthorized { .. } => "폰 화면에서 USB 디버깅을 허용하세요.",
             Problem::Offline { .. } => "폰 잠금을 풀고 케이블을 다시 꽂으세요.",
             Problem::NoPermission => "Android용 udev 규칙을 설치한 뒤 케이블을 다시 꽂으세요.",
-            Problem::NotFound { .. } => "clampcam devices로 연결된 폰을 확인하세요.",
+            Problem::NotFound { .. } => "clampcam-cli devices로 연결된 폰을 확인하세요.",
+            Problem::DebuggingOff { .. } => "폰의 개발자 옵션에서 USB 디버깅을 켜세요.",
+            Problem::AppMissing { .. } => "폰에 Clampcam을 설치하세요.",
             Problem::Several(_) => "--serial로 사용할 폰을 지정하세요.",
         }
     }
@@ -70,7 +78,12 @@ impl fmt::Display for Problem {
             Problem::Offline { device } => write!(f, "{device}이(가) 응답하지 않습니다."),
             Problem::NoPermission => write!(f, "USB 장치에 접근할 권한이 없습니다."),
             Problem::NotFound { serial } => write!(f, "{serial} 폰을 찾을 수 없습니다."),
-            Problem::Several(names) => write!(f, "폰이 여러 대 연결되어 있습니다: {}", names.join(", ")),
+            Problem::DebuggingOff { device } => write!(f, "{device}의 USB 디버깅이 꺼져 있습니다."),
+            Problem::AppMissing { device } => write!(f, "{device}에 Clampcam이 없습니다."),
+            Problem::Several(devices) => {
+                let names: Vec<_> = devices.iter().map(|d| format!("{} ({})", d.label(), d.serial)).collect();
+                write!(f, "폰이 여러 대 연결되어 있습니다: {}", names.join(", "))
+            }
         }
     }
 }
@@ -87,7 +100,7 @@ impl Adb {
         Adb { path: path.into() }
     }
 
-    /// 순서: `CLAMPCAM_ADB`, 실행 파일 옆, SDK, `PATH`.
+    /// 순서: `CLAMPCAM_ADB`, 실행 파일 옆, SDK, `PATH`, Clampcam이 내려받은 것.
     pub fn find() -> Result<Adb, Problem> {
         if let Some(path) = env::var_os("CLAMPCAM_ADB") {
             return Ok(Adb::at(path));
@@ -99,10 +112,12 @@ impl Adb {
             .filter_map(env::var_os)
             .map(|p| PathBuf::from(p).join("platform-tools"));
         let path = env::var_os("PATH").unwrap_or_default();
+        let downloaded = Store::open().ok().map(|s| s.tools());
         beside
             .into_iter()
             .chain(sdk)
             .chain(env::split_paths(&path))
+            .chain(downloaded)
             .map(|dir| dir.join(&name))
             .find(|p| p.is_file())
             .map(Adb::at)
@@ -135,7 +150,18 @@ impl Adb {
 
     /// 지금 연결할 폰을 고르거나, 고를 수 없는 이유를 돌려줌.
     pub fn choose(&self, serial: Option<&str>) -> Result<Device, Problem> {
-        choose(self.devices()?, serial)
+        choose(self.devices()?, serial).map_err(|p| match p {
+            Problem::NoDevice => match plugged::phone() {
+                Some(device) => Problem::DebuggingOff { device },
+                None => p,
+            },
+            other => other,
+        })
+    }
+
+    /// 허용하지 않은 폰에 허용 창을 다시 띄움.
+    pub fn ask_again(&self) -> Result<(), Problem> {
+        self.run(&["reconnect", "offline"]).map(drop)
     }
 
     /// 폰의 소켓을 PC의 빈 포트에 연결.
@@ -150,8 +176,11 @@ impl Adb {
     }
 
     /// 폰에서 Clampcam을 엶.
-    pub fn open_app(&self, serial: &str) -> Result<(), Problem> {
-        let out = self.run(&["-s", serial, "shell", "am", "start", "-n", PHONE_ACTIVITY])?;
+    pub fn open_app(&self, device: &Device) -> Result<(), Problem> {
+        let out = self.run(&["-s", &device.serial, "shell", "am", "start", "-n", PHONE_ACTIVITY])?;
+        if out.contains("does not exist") {
+            return Err(Problem::AppMissing { device: device.label().to_owned() });
+        }
         // `am`은 실패해도 종료 코드가 0일 수 있음.
         match out.lines().find(|l| l.trim_start().starts_with("Error")) {
             Some(line) => Err(Problem::AdbFailed(line.trim().to_owned())),
@@ -216,8 +245,7 @@ fn choose(devices: Vec<Device>, serial: Option<&str>) -> Result<Device, Problem>
         [one] => return Ok((*one).clone()),
         [] => {}
         many => {
-            let names = many.iter().map(|d| format!("{} ({})", d.label(), d.serial)).collect();
-            return Err(Problem::Several(names));
+            return Err(Problem::Several(many.iter().map(|d| (*d).clone()).collect()));
         }
     }
     let first = candidates.first().ok_or(Problem::NoDevice)?;

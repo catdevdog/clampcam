@@ -19,6 +19,11 @@ use crate::camera::clsid_text;
 pub const DLL: &str = "clampcam_vcam.dll";
 pub const SETTINGS_KEY: &str = "SOFTWARE\\Clampcam";
 
+/// 실행 파일과 함께 배포되는 DLL.
+pub fn bundled() -> Option<PathBuf> {
+    std::env::current_exe().ok().map(|exe| exe.with_file_name(DLL)).filter(|dll| dll.exists())
+}
+
 fn class_key() -> String {
     format!("SOFTWARE\\Classes\\CLSID\\{}", clsid_text())
 }
