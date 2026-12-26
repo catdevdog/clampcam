@@ -1,0 +1,103 @@
+name: 빌드
+
+on:
+  push:
+    branches: [main, claude/ci]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pc:
+    name: PC (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest, file: clampcam.exe }
+          - { name: linux, os: ubuntu-latest, file: clampcam }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: clampcam-${{ matrix.name }}
+          path: target/release/${{ matrix.file }}
+          if-no-files-found: error
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: ./gradlew test lint :app:assembleDebug :app:assembleRelease :fakephone:installDist
+        working-directory: android
+      - uses: actions/upload-artifact@v7
+        with:
+          name: clampcam-android
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fakephone
+          path: android/fakephone/build/install/fakephone
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: android-reports
+          path: android/*/build/reports
+          retention-days: 7
+
+  interop:
+    name: 연동 시험 (${{ matrix.name }})
+    needs: [pc, android]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest, file: clampcam.exe }
+          - { name: linux, os: ubuntu-latest, file: clampcam }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/download-artifact@v8
+        with:
+          name: clampcam-${{ matrix.name }}
+          path: target/release
+      - uses: actions/download-artifact@v8
+        with:
+          name: fakephone
+          path: android/fakephone/build/install/fakephone
+      - if: runner.os == 'Windows'
+        run: choco install ffmpeg --no-progress -y
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg
+          chmod +x target/release/clampcam
+      - run: python scripts/interop.py target/release/${{ matrix.file }}

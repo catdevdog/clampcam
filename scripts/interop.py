@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """모의 폰(Kotlin)과 PC 도구(Rust)를 실제로 연결해 확인.
 
-준비: cargo build --release, android에서 ./gradlew :fakephone:installDist, ffmpeg
+준비: cargo build --release, android에서 ./gradlew :fakephone:installDist, ffmpeg, java
 사용: scripts/interop.py [PC 도구 실행 명령]
 """
 
@@ -14,7 +14,15 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PHONE = ROOT / "android/fakephone/build/install/fakephone/bin/fakephone"
+# 실행 스크립트를 거치지 않고 바로 실행해야 Windows에서도 끝낼 수 있음.
+PHONE = [
+    "java",
+    "-Dfile.encoding=UTF-8",
+    "-Dstdout.encoding=UTF-8",
+    "-cp",
+    str(ROOT / "android/fakephone/build/install/fakephone/lib/*"),
+    "app.clampcam.fakephone.MainKt",
+]
 PC = sys.argv[1:] or [ROOT / "target/release/clampcam"]
 SECONDS = 8
 
@@ -34,7 +42,8 @@ def decode(path: Path) -> tuple[int, str]:
     run = subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "h264", "-i", str(path), "-f", "framemd5", "-"],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return sum(1 for l in run.stdout.splitlines() if not l.startswith("#")), run.stderr
 
@@ -80,7 +89,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         video, out = Path(tmp) / "in.h264", Path(tmp) / "out.h264"
         make_video(video)
-        phone = subprocess.Popen([PHONE, video, "0"], stdout=subprocess.PIPE, text=True)
+        phone = subprocess.Popen([*PHONE, video, "0"], stdout=subprocess.PIPE, encoding="utf-8")
         try:
             port = next(int(m[1]) for l in phone.stdout if (m := re.search(r"대기 중: (\d+)", l)))
             summary = lambda: next(l.strip() for l in phone.stdout if "연결 끝남" in l)
