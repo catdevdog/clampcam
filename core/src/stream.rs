@@ -17,11 +17,13 @@ use crate::identity::{Id, Identity};
 pub(crate) struct Stream {
     socket: Arc<TcpStream>,
     tls: Option<Arc<Mutex<ClientConnection>>>,
+    /// 받았지만 아직 풀지 않은 것. 읽는 쪽만 씀.
+    encrypted: Vec<u8>,
 }
 
 impl Stream {
     pub fn plain(socket: TcpStream) -> Stream {
-        Stream { socket: Arc::new(socket), tls: None }
+        Stream { socket: Arc::new(socket), tls: None, encrypted: Vec::new() }
     }
 
     /// TLS로 서로 확인함. `expected`가 없으면 누구든 받아들이므로, 돌려준 지문을 직접 확인해야 함.
@@ -48,7 +50,7 @@ impl Stream {
         }
         let certificate = tls.peer_certificates().and_then(|c| c.first()).ok_or(io::ErrorKind::InvalidData)?;
         let id = Id::of(certificate);
-        Ok((Stream { socket: Arc::new(socket), tls: Some(Arc::new(Mutex::new(tls))) }, id))
+        Ok((Stream { socket: Arc::new(socket), tls: Some(Arc::new(Mutex::new(tls))), encrypted: Vec::new() }, id))
     }
 
     pub fn socket(&self) -> &TcpStream {
@@ -63,29 +65,35 @@ impl Stream {
 impl Read for Stream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let Some(tls) = &self.tls else { return (&*self.socket).read(buf) };
-        let mut encrypted = [0; 16 * 1024];
+        let mut ended = false;
         loop {
-            match tls.lock().unwrap().reader().read(buf) {
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                // 인사 없이 끊긴 것. 프레임 중간에서 잘렸는지는 프레임을 읽는 쪽에서 확인함.
-                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(0),
-                other => return other,
-            }
-            // 기다리는 동안 쓰는 쪽을 막지 않게 잠그지 않음.
-            let n = (&*self.socket).read(&mut encrypted)?;
-            let mut tls = tls.lock().unwrap();
-            let mut rest = &encrypted[..n];
-            loop {
-                // 받은 것이 없으면 연결이 끝났음을 알림.
-                tls.read_tls(&mut rest)?;
-                tls.process_new_packets().map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                if rest.is_empty() {
-                    break;
+            {
+                let mut tls = tls.lock().unwrap();
+                // 푼 것을 먼저 넘김. 풀어서 쌓아 둘 수 있는 양에는 한도가 있어, 넘기지 않고 계속 풀면 실패함.
+                match tls.reader().read(buf) {
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                    // 인사 없이 끊긴 것. 프레임 중간에서 잘렸는지는 프레임을 읽는 쪽에서 확인함.
+                    Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(0),
+                    other => return other,
+                }
+                if ended || !self.encrypted.is_empty() {
+                    let mut rest = &self.encrypted[..];
+                    // 받은 것이 없으면 연결이 끝났음을 알림.
+                    tls.read_tls(&mut rest)?;
+                    let used = self.encrypted.len() - rest.len();
+                    self.encrypted.drain(..used);
+                    tls.process_new_packets().map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                    while tls.wants_write() {
+                        tls.write_tls(&mut &*self.socket)?;
+                    }
+                    continue;
                 }
             }
-            while tls.wants_write() {
-                tls.write_tls(&mut &*self.socket)?;
-            }
+            // 기다리는 동안 쓰는 쪽을 막지 않게 잠그지 않음.
+            let mut new = [0; 16 * 1024];
+            let n = (&*self.socket).read(&mut new)?;
+            self.encrypted.extend_from_slice(&new[..n]);
+            ended = n == 0;
         }
     }
 }
@@ -156,5 +164,56 @@ impl ServerCertVerifier for Pinned {
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustls::{ServerConfig, ServerConnection};
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::Duration;
+
+    /// 큰 프레임 뒤에 작은 프레임이 붙어 한꺼번에 도착하는 경우.
+    #[test]
+    fn reads_large_and_small_records_that_arrive_together() {
+        const LARGE: usize = 16 * 1024;
+        const SMALL: usize = 100;
+        let phone = Identity::create();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            #[allow(deprecated)]
+            let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![CertificateDer::from(phone.certificate.clone())],
+                    PrivateKeyDer::try_from(phone.key.clone()).unwrap(),
+                )
+                .unwrap();
+            let mut tls = ServerConnection::new(Arc::new(config)).unwrap();
+            let (mut socket, _) = listener.accept().unwrap();
+            while tls.is_handshaking() || tls.wants_write() {
+                tls.complete_io(&mut socket).unwrap();
+            }
+            let mut all = Vec::new();
+            for size in [LARGE, SMALL].repeat(20) {
+                tls.writer().write_all(&vec![7; size]).unwrap();
+                while tls.wants_write() {
+                    tls.write_tls(&mut all).unwrap();
+                }
+            }
+            socket.write_all(&all).unwrap();
+            thread::sleep(Duration::from_secs(5));
+        });
+        let (mut stream, _) = Stream::secure(TcpStream::connect(addr).unwrap(), &Identity::create(), None).unwrap();
+        // 모두 도착한 뒤에 읽음.
+        thread::sleep(Duration::from_millis(300));
+        let mut got = vec![0; (LARGE + SMALL) * 20];
+        stream.read_exact(&mut got).unwrap();
+        assert!(got.iter().all(|b| *b == 7));
     }
 }

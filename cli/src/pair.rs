@@ -1,28 +1,28 @@
 //! QR 코드로 폰을 등록.
 
 use std::io::{self, IsTerminal, Write};
-use std::net::SocketAddr;
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use clampcam_core::find::Finder;
-use clampcam_core::pair::PairingCode;
-use clampcam_core::{session, WIFI_PORT};
+use clampcam_core::identity::Store;
+use clampcam_core::link::this_pc;
+use clampcam_core::pair::{parse_addr, Pairing};
+use clampcam_core::session::ConnectError;
+use clampcam_core::tether;
 use qrcode::{Color, EcLevel, QrCode};
 
-use crate::link::pc;
 use crate::{passed, Options, Result};
 
 /// 이때까지 폰을 찾지 못하면 주소를 물음.
 const ASK_AFTER: Duration = Duration::from_secs(20);
 
 pub fn run(o: &Options) -> Result<()> {
-    let (store, pc) = pc()?;
-    let code = PairingCode::new(pc.identity.id);
-    let finder = Finder::start()?;
+    let store = Store::open()?;
+    let pairing = Pairing::start(Arc::new(this_pc(&store)?))?;
     let mut out = io::stdout().lock();
-    out.write_all(draw(&code.text(), io::stdout().is_terminal() && colors_work())?.as_bytes())?;
+    out.write_all(draw(&pairing.text(), io::stdout().is_terminal() && colors_work())?.as_bytes())?;
     out.flush()?;
     drop(out);
     eprintln!("폰에서 Clampcam을 열고 'QR 코드 스캔'을 눌러 위 코드를 비추세요.");
@@ -34,9 +34,7 @@ pub fn run(o: &Options) -> Result<()> {
     let ask_at = Instant::now() + ASK_AFTER;
     let mut answers = None;
     while !passed(deadline) {
-        let hint = code.hint();
-        let found: Vec<_> =
-            finder.phones().into_iter().filter(|f| f.pair.as_deref() == Some(&hint)).flat_map(|f| f.addrs).collect();
+        let found = pairing.found();
         if typed.is_none() && found.is_empty() && answers.is_none() && Instant::now() >= ask_at {
             eprintln!("\n스캔했는데도 넘어가지 않으면, 폰에 나온 주소를 여기에 입력하고 Enter를 누르세요.");
             answers = Some(read_lines());
@@ -49,15 +47,17 @@ pub fn run(o: &Options) -> Result<()> {
             }
         }
         for addr in typed.into_iter().chain(found) {
-            match session::pair(&pc, addr, &code, Duration::from_secs(2)) {
+            match pairing.try_at(addr) {
                 Ok(Some(phone)) => {
-                    eprintln!("{}을(를) 등록했습니다. 이제 케이블 없이 clampcam camera를 쓸 수 있습니다.", phone.name);
+                    eprintln!("{}을(를) 등록했습니다. 이제 케이블 없이 쓸 수 있습니다.", phone.name);
                     return Ok(store.remember(phone)?);
                 }
                 Ok(None) => {}
                 // 주소를 직접 적었으면 아직 스캔하지 않은 폰이 접속을 거부하는 것이 정상.
-                Err(session::ConnectError::AppNotOpen) if o.addr == Some(addr) => {}
-                Err(session::ConnectError::NotRegistered) if typed == Some(addr) => {}
+                Err(ConnectError::AppNotOpen) if o.addr == Some(addr) => {}
+                Err(ConnectError::NotRegistered) if typed == Some(addr) => {}
+                // 테더링 주소는 스캔하기 전부터 시도하므로 거부되는 것이 정상.
+                Err(_) if tether::phones().contains(&addr) => {}
                 Err(e) => {
                     let problem = e.to_string();
                     if problem != last_problem {
@@ -82,12 +82,6 @@ fn read_lines() -> Receiver<String> {
         }
     });
     rx
-}
-
-/// 포트가 없으면 기본 포트.
-pub fn parse_addr(text: &str) -> Option<SocketAddr> {
-    let text = text.trim();
-    text.parse().ok().or_else(|| Some(SocketAddr::new(text.parse().ok()?, WIFI_PORT)))
 }
 
 /// 글자 한 칸에 위아래 두 점을 그림.
@@ -144,15 +138,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_the_address_shown_on_the_phone() {
-        assert_eq!(parse_addr(" 192.168.0.5\r\n"), Some(([192, 168, 0, 5], WIFI_PORT).into()));
-        assert_eq!(parse_addr("192.168.0.5:40000"), Some(([192, 168, 0, 5], 40000).into()));
-        assert_eq!(parse_addr("192.168.0"), None);
-    }
-
-    #[test]
     fn code_fits_in_a_small_terminal() {
-        let text = PairingCode::new(clampcam_core::identity::Id([7; 32])).text();
+        let text = format!("clampcam:1:{}", "A".repeat(64));
         let drawn = draw(&text, false).unwrap();
         let lines: Vec<_> = drawn.lines().collect();
         assert!(lines.len() <= 24, "{}줄", lines.len());

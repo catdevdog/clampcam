@@ -1,0 +1,173 @@
+@font-face {
+  font-family: 'Clampcam Sans';
+  src: url('../../android/app/src/main/res/font/clampcam_regular.ttf');
+  font-weight: 400;
+}
+@font-face {
+  font-family: 'Clampcam Sans';
+  src: url('../../android/app/src/main/res/font/clampcam_semibold.ttf');
+  font-weight: 600;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #f3f3f2;
+  --face: #ffffff;
+  --ink: #161616;
+  --soft: #5c5c5a;
+  --line: #d6d6d3;
+  --edge: #8a8a86;
+  --idle: #e3e3e0;
+  --art: #dadad6;
+  --track: #bdbdb9;
+  --live: #c9281c;
+  --live-ink: #ffffff;
+
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 15px/1.5 'Clampcam Sans', 'Malgun Gothic', 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161616;
+    --face: #212121;
+    --ink: #f1f1f0;
+    --soft: #a9a9a6;
+    --line: #3a3a38;
+    --edge: #7c7c78;
+    --idle: #2e2e2d;
+    --art: #2a2a29;
+    --track: #5a5a57;
+    --live: #ff6a5c;
+    --live-ink: #161616;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+#app {
+  display: flex;
+  flex-direction: column;
+}
+h1,
+h2,
+p {
+  margin: 0;
+  /* 한국어는 낱말 가운데에서 줄이 바뀌면 읽기 어려움. */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+h1 {
+  font-size: 36px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+h2 {
+  font-size: 20px;
+  font-weight: 600;
+}
+.soft {
+  color: var(--soft);
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--face);
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  background: var(--idle);
+}
+button:disabled {
+  color: var(--soft);
+  cursor: default;
+}
+button.primary,
+button[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--face);
+}
+button.primary {
+  padding: 0 22px;
+  font-weight: 600;
+}
+button.primary:hover:not(:disabled),
+button[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--ink);
+  opacity: 0.86;
+}
+button.primary:disabled {
+  opacity: 0.6;
+}
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* 여러 값 가운데 하나를 고르는 묶음 버튼 */
+.choices {
+  display: flex;
+  width: fit-content;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+.choices button {
+  min-width: 58px;
+  min-height: 42px;
+  border: 0;
+  border-radius: 0;
+}
+.choices button:first-child {
+  border-radius: 5px 0 0 5px;
+}
+.choices button:last-child {
+  border-radius: 0 5px 5px 0;
+}
+.choices button:only-child {
+  border-radius: 5px;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (forced-colors: active) {
+  button[aria-pressed='true'] {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+}

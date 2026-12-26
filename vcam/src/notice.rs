@@ -13,15 +13,37 @@ pub enum Notice {
     Waiting,
     Reconnecting,
     Stopped,
+    Off,
+}
+
+/// Windows의 표시 언어가 한국어인지. 아니면 영어로 보여 줌.
+#[cfg(windows)]
+fn korean() -> bool {
+    use windows::Win32::Globalization::GetUserDefaultUILanguage;
+    // 아래 10비트가 언어, 위쪽은 지역.
+    unsafe { GetUserDefaultUILanguage() & 0x3ff == 0x12 }
+}
+
+#[cfg(not(windows))]
+fn korean() -> bool {
+    true
 }
 
 /// `(가로, 세로, NV12)`.
 pub fn draw(notice: Notice) -> (u32, u32, Vec<u8>) {
-    let (w, h, text) = parse(match notice {
-        Notice::Waiting => include_bytes!("../assets/waiting.pgm"),
-        Notice::Reconnecting => include_bytes!("../assets/reconnecting.pgm"),
-        Notice::Stopped => include_bytes!("../assets/stopped.pgm"),
-    });
+    draw_in(notice, korean())
+}
+
+fn draw_in(notice: Notice, korean: bool) -> (u32, u32, Vec<u8>) {
+    let (ko, en): (&[u8], &[u8]) = match notice {
+        Notice::Waiting => (include_bytes!("../assets/waiting-ko.pgm"), include_bytes!("../assets/waiting-en.pgm")),
+        Notice::Reconnecting => {
+            (include_bytes!("../assets/reconnecting-ko.pgm"), include_bytes!("../assets/reconnecting-en.pgm"))
+        }
+        Notice::Stopped => (include_bytes!("../assets/stopped-ko.pgm"), include_bytes!("../assets/stopped-en.pgm")),
+        Notice::Off => (include_bytes!("../assets/off-ko.pgm"), include_bytes!("../assets/off-en.pgm")),
+    };
+    let (w, h, text) = parse(if korean { ko } else { en });
     let mut out = vec![128; nv12_len(WIDTH as u32, HEIGHT as u32)];
     out[..WIDTH * HEIGHT].fill(DARK);
     let (left, top) = ((WIDTH - w) / 2, (HEIGHT - h) / 2);
@@ -50,8 +72,9 @@ mod tests {
 
     #[test]
     fn text_is_in_the_middle() {
-        for notice in [Notice::Waiting, Notice::Reconnecting, Notice::Stopped] {
-            let (w, h, nv12) = draw(notice);
+        let all = [Notice::Waiting, Notice::Reconnecting, Notice::Stopped, Notice::Off];
+        for (notice, korean) in all.into_iter().flat_map(|n| [(n, true), (n, false)]) {
+            let (w, h, nv12) = draw_in(notice, korean);
             assert_eq!(nv12.len(), nv12_len(w, h));
             let lit: Vec<_> = (0..WIDTH * HEIGHT).filter(|&i| nv12[i] > 100).map(|i| (i % WIDTH, i / WIDTH)).collect();
             let middle = |v: Vec<usize>| (v.iter().min().unwrap() + v.iter().max().unwrap()) / 2;

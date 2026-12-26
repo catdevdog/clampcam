@@ -35,8 +35,8 @@ import kotlin.concurrent.thread
  * - `forget`: 등록한 PC를 모두 지움
  */
 fun main(args: Array<String>) {
-    val back = Lens("back", "back", 0.5f, 10f, listOf(listOf(1920, 1080)), 30, true)
-    val front = Lens("front", "front", 1f, 4f, listOf(listOf(1280, 720)), 30, false)
+    val back = Lens("back", "back", 0.5f, 10f, listOf(listOf(1920, 1080)), 30, true, -2f, 2f, focusLock = true, wbLock = true)
+    val front = Lens("front", "front", 1f, 4f, listOf(listOf(1280, 720)), 30, false, -2f, 2f, wbLock = true)
     val files = listOfNotNull(back to args[0], args.getOrNull(2)?.let { front to it })
     val camera = FileCamera(files.associate { (lens, file) -> lens.id to Clip(lens.sizes[0], File(file).readBytes()) })
     val identity = Identity.create()
@@ -170,13 +170,15 @@ private class FileCamera(private val clips: Map<String, Clip>) : Camera {
             sink.config(clip.config)
             val began = System.nanoTime()
             // 시험에서 PC에 나온 시각과 비교해 지연을 잼.
-            println("재생 시작: $began")
+            println("재생 시작: $began, ${began}부터")
             var index = 0
             var shown = 0L
             while (running === Thread.currentThread()) {
                 if (wantKeyframe) {
                     wantKeyframe = false
                     while (!units[index].key) index = (index + 1) % units.size
+                    // 건너뛴 만큼 일찍 시작한 것과 같음.
+                    println("재생 시작: ${began + (shown - index) * 1_000_000_000L / request.fps}, ${System.nanoTime()}부터")
                 }
                 val unit = units[index]
                 sink.frame(nowUs(), unit.key, ByteBuffer.wrap(unit.data))

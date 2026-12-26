@@ -11,13 +11,13 @@
     {"name": "pc hello", "as": "pc_hello", "json": {"protocol": 1, "role": "pc", "name": "작업실 PC", "app": "0.1.0"}},
     {"name": "pc hello to pair", "as": "pc_hello", "json": {"protocol": 1, "role": "pc", "name": "PC", "app": "0.2.0", "id": "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff", "pair": true}},
     {"name": "phone hello with proof", "as": "phone_hello", "json": {"protocol": 1, "role": "phone", "name": "Pixel", "app": "0.2.0", "lenses": [], "id": "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff", "proof": "11"}},
-    {"name": "phone hello", "as": "phone_hello", "json": {"protocol": 1, "role": "phone", "name": "Galaxy S24", "app": "0.1.0", "lenses": [{"id": "back", "facing": "back", "zoom_min": 0.5, "zoom_max": 10.0, "sizes": [[1920, 1080], [1280, 720]], "max_fps": 30, "torch": true}]}},
+    {"name": "phone hello", "as": "phone_hello", "json": {"protocol": 1, "role": "phone", "name": "Galaxy S24", "app": "0.1.0", "lenses": [{"id": "back", "facing": "back", "zoom_min": 0.5, "zoom_max": 10.0, "sizes": [[1920, 1080], [1280, 720]], "max_fps": 30, "torch": true, "ev_min": -2.0, "ev_max": 2.0, "focus_lock": true, "wb_lock": true}]}},
     {"name": "start", "as": "command", "json": {"t": "start", "lens": "back", "width": 1920, "height": 1080, "fps": 30, "bitrate": 8000000}},
     {"name": "stop", "as": "command", "json": {"t": "stop"}},
     {"name": "keyframe", "as": "command", "json": {"t": "keyframe"}},
     {"name": "set partial", "as": "command", "json": {"t": "set", "zoom": 1.5, "torch": false}},
-    {"name": "state", "as": "event", "json": {"t": "state", "streaming": true, "lens": "back", "width": 1920, "height": 1080, "fps": 30, "zoom": 1.0}},
-    {"name": "state with reason", "as": "event", "json": {"t": "state", "streaming": false, "lens": "back", "width": 0, "height": 0, "fps": 0, "zoom": 1.0, "reason": "camera_in_use"}},
+    {"name": "state", "as": "event", "json": {"t": "state", "streaming": true, "lens": "back", "width": 1920, "height": 1080, "fps": 30, "zoom": 1.0, "ev": -0.5, "focus_lock": true, "wb_lock": false, "torch": false}},
+    {"name": "state with reason", "as": "event", "json": {"t": "state", "streaming": false, "lens": "back", "width": 0, "height": 0, "fps": 0, "zoom": 1.0, "ev": 0.0, "focus_lock": false, "wb_lock": false, "torch": false, "reason": "camera_in_use"}},
     {"name": "error", "as": "error", "json": {"code": "version", "message": "protocol 2 required"}}
   ],
   "pairing": {"pc_id": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "phone_id": "6465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80818283", "token": "c8c9cacbcccdcecfd0d1d2d3d4d5d6d7", "qr": "clampcam:1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh_IycrLzM3Oz9DR0tPU1dbX", "hint": "096591b4d4e500a0", "proof": "0a2a681d30b986673165ea7fe272a28fc69f249da3b8f865070539890b9f8561"}

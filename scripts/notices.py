@@ -10,7 +10,16 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 FONT = ROOT / "android/app/src/main/res/font/clampcam_regular.ttf"
-NOTICES = {"waiting": "폰을 기다리는 중", "reconnecting": "다시 연결하는 중", "stopped": "폰에서 중지함"}
+NOTICES = {
+    "waiting-ko": "폰을 기다리는 중",
+    "waiting-en": "Waiting for the phone",
+    "reconnecting-ko": "다시 연결하는 중",
+    "reconnecting-en": "Reconnecting",
+    "stopped-ko": "폰에서 중지함",
+    "stopped-en": "Stopped on the phone",
+    "off-ko": "카메라를 꺼 둠",
+    "off-en": "Camera is off",
+}
 
 font = ImageFont.truetype(FONT, 34)
 for name, text in NOTICES.items():

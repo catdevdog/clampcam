@@ -23,7 +23,7 @@ PHONE = [
     str(ROOT / "android/fakephone/build/install/fakephone/lib/*"),
     "app.clampcam.fakephone.MainKt",
 ]
-PC = sys.argv[1:] or [ROOT / "target/release/clampcam"]
+PC = sys.argv[1:] or [ROOT / "target/release/clampcam-cli"]
 SECONDS = 8
 
 

@@ -42,6 +42,15 @@ pub struct Lens {
     pub sizes: Vec<(u32, u32)>,
     pub max_fps: u32,
     pub torch: bool,
+    /// 노출 범위. 바꿀 수 없으면 둘 다 0.
+    #[serde(default)]
+    pub ev_min: f32,
+    #[serde(default)]
+    pub ev_max: f32,
+    #[serde(default)]
+    pub focus_lock: bool,
+    #[serde(default)]
+    pub wb_lock: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -85,6 +94,14 @@ pub struct State {
     pub height: u32,
     pub fps: u32,
     pub zoom: f32,
+    #[serde(default)]
+    pub ev: f32,
+    #[serde(default)]
+    pub focus_lock: bool,
+    #[serde(default)]
+    pub wb_lock: bool,
+    #[serde(default)]
+    pub torch: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }

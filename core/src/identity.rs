@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use rcgen::{CertificateParams, DnType, KeyPair};
 use ring::digest::{digest, SHA256};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// 인증서의 SHA-256. 기기를 알아보는 번호로 씀.
@@ -91,7 +92,10 @@ pub struct Phone {
     pub addr: Option<SocketAddr>,
 }
 
+const PHONES: &str = "phones.json";
+
 /// 사용자 폴더에 저장하는 정보.
+#[derive(Clone)]
 pub struct Store {
     dir: PathBuf,
 }
@@ -109,6 +113,28 @@ impl Store {
 
     pub fn at(dir: impl Into<PathBuf>) -> Store {
         Store { dir: dir.into() }
+    }
+
+    /// 내려받은 Android 도구를 두는 곳.
+    pub fn tools(&self) -> PathBuf {
+        self.dir.join("platform-tools")
+    }
+
+    pub fn file(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    /// 저장한 것이 없으면 기본값.
+    pub fn read<T: DeserializeOwned + Default>(&self, name: &str) -> io::Result<T> {
+        match fs::read(self.dir.join(name)) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn save(&self, name: &str, value: &impl Serialize) -> io::Result<()> {
+        self.write(&self.dir.join(name), &serde_json::to_vec_pretty(value)?)
     }
 
     /// 처음이면 만들어 저장함.
@@ -134,11 +160,7 @@ impl Store {
 
     /// 최근에 쓴 폰부터.
     pub fn phones(&self) -> io::Result<Vec<Phone>> {
-        match fs::read(self.dir.join("phones.json")) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(e),
-        }
+        self.read(PHONES)
     }
 
     /// 새로 등록하거나 정보를 고치고 맨 앞에 둠.
@@ -150,13 +172,13 @@ impl Store {
         if phones == before {
             return Ok(());
         }
-        self.write(&self.dir.join("phones.json"), &serde_json::to_vec_pretty(&phones)?)
+        self.save(PHONES, &phones)
     }
 
     pub fn forget(&self, id: Id) -> io::Result<()> {
         let mut phones = self.phones()?;
         phones.retain(|p| p.id != id);
-        self.write(&self.dir.join("phones.json"), &serde_json::to_vec_pretty(&phones)?)
+        self.save(PHONES, &phones)
     }
 
     /// 쓰다가 꺼져도 이전 내용이 남게 함. 키가 들어 있으므로 다른 사용자는 읽을 수 없게 함.

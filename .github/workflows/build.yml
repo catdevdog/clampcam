@@ -23,19 +23,57 @@ jobs:
           - { name: windows, os: windows-latest }
           - { name: linux, os: ubuntu-latest }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
-      - run: cargo build --locked --release
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev
+      - run: npm ci
+        working-directory: app
+      - run: npm run build
+        working-directory: app
+      - if: runner.os == 'Linux'
+        run: npm run check
+        working-directory: app
+      - if: runner.os == 'Linux'
+        run: npm test
+        working-directory: app
+      - uses: actions/upload-artifact@v7
+        if: always() && runner.os == 'Linux'
+        with:
+          name: app-screens
+          path: app/test/out/*.png
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: app-dist
+          path: app/dist
+          if-no-files-found: error
+          retention-days: 1
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo build --locked --release --workspace
+      # 글꼴이 실행 파일에 들어 있어 라이선스를 함께 줌. 폴더가 다르면 묶음 안의 경로가 바뀌므로 옮겨 담음.
+      - shell: bash
+        run: |
+          cp LICENSE target/release/LICENSE.txt
+          cp android/app/src/main/assets/licenses/ibm-plex-sans-kr-OFL.txt target/release/
       - uses: actions/upload-artifact@v7
         with:
           name: clampcam-${{ matrix.name }}
           path: |
-            target/release/clampcam
+            target/release/clampcam-cli
             target/release/clampcam.exe
+            target/release/clampcam-cli.exe
             target/release/clampcam_vcam.dll
+            target/release/LICENSE.txt
+            target/release/ibm-plex-sans-kr-OFL.txt
           if-no-files-found: error
 
   android:
@@ -100,7 +138,7 @@ jobs:
           mkdir view
           ffmpeg -v error -f lavfi -i color=gray:s=1280x720 -frames:v 1 -pix_fmt yuyv422 -f rawvideo view/view.yuv
           (while cat view/view.yuv; do sleep 0.05; done | ffmpeg -v error -f rawvideo -pix_fmt yuyv422 -s 1280x720 -i - -f v4l2 /dev/video0) > "$RUNNER_TEMP/webcam.log" 2>&1 &
-          chmod +x clampcam
+          chmod +x clampcam-cli
       - name: 에뮬레이터 켜기
         env:
           IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
@@ -119,7 +157,7 @@ jobs:
             { tail -20 "$LOG"; exit 1; }
           sleep 10
           adb install app-debug.apk
-      - run: python3 scripts/wifi_device.py ./clampcam view/view.yuv
+      - run: python3 scripts/wifi_device.py ./clampcam-cli view/view.yuv
       - run: python3 scripts/lens.py 60
       - uses: actions/upload-artifact@v7
         if: always()
@@ -135,10 +173,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: windows, os: windows-latest, file: clampcam.exe }
-          - { name: linux, os: ubuntu-latest, file: clampcam }
+          - { name: windows, os: windows-latest, file: clampcam-cli.exe }
+          - { name: linux, os: ubuntu-latest, file: clampcam-cli }
           # Windows 11에서 도는 러너가 ARM뿐임. x64 프로그램도 그대로 실행됨.
-          - { name: windows, title: Windows 11, os: windows-11-arm, file: clampcam.exe }
+          - { name: windows, title: Windows 11, os: windows-11-arm, file: clampcam-cli.exe }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -163,14 +201,14 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends ffmpeg
-          chmod +x target/release/clampcam
+          chmod +x target/release/clampcam-cli
       - run: python scripts/interop.py target/release/${{ matrix.file }}
       - run: python scripts/wifi.py target/release/${{ matrix.file }}
 
   # 배포용은 x64뿐이지만, 실제 Windows 11에서 도는 러너가 ARM뿐이라 거기서도 시험함.
   camera:
     name: 가상 카메라 시험 (${{ matrix.name }})
-    needs: android
+    needs: [pc, android]
     strategy:
       fail-fast: false
       matrix:
@@ -178,7 +216,7 @@ jobs:
           - { name: Windows Server 2025, os: windows-latest }
           - { name: Windows 11, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       PYTHONUTF8: 1
     steps:
@@ -192,7 +230,7 @@ jobs:
           name: fakephone
           path: android/fakephone/build/install/fakephone
       - run: choco install ffmpeg --no-progress -y
-      - run: cargo build --locked --release --workspace --lib --bins --example capture
+      - run: cargo build --locked --release --lib --bins --example capture
       # 32비트 앱에서도 보이는지 확인.
       - run: |
           rustup target add i686-pc-windows-msvc
@@ -203,11 +241,34 @@ jobs:
           reg add HKLM\SOFTWARE\Clampcam /v Log /d C:\Windows\Temp\clampcam.log /f
           New-Item C:\Windows\Temp\clampcam.log
           icacls C:\Windows\Temp\clampcam.log /grant '*S-1-1-0:(M)'
-          target/release/clampcam.exe install
-      - run: python scripts/vcam.py target/release/clampcam.exe target/release/examples/capture.exe target/i686-pc-windows-msvc/release/examples/capture.exe
+          target/release/clampcam-cli.exe install
+      - run: python scripts/vcam.py target/release/clampcam-cli.exe target/release/examples/capture.exe target/i686-pc-windows-msvc/release/examples/capture.exe
       - if: always()
         run: Get-Content C:\Windows\Temp\clampcam.log
       - run: |
-          target/release/clampcam.exe uninstall
+          target/release/clampcam-cli.exe uninstall
           if (Test-Path 'HKLM:\SOFTWARE\Classes\CLSID\{97209321-BB20-48C2-A2E9-C74DBBB23EA4}') { exit 1 }
           exit 0
+      # 받는 사람이 쓰는 파일 그대로 시험.
+      - uses: actions/download-artifact@v8
+        with:
+          name: clampcam-windows
+          path: package
+      # 카메라 DLL은 Windows의 카메라 서비스와 앱이 함께 불러오므로, ARM에서는 둘 다 ARM용이어야 함.
+      - if: runner.arch == 'ARM64'
+        uses: actions/download-artifact@v8
+        with:
+          name: app-dist
+          path: app/dist
+      - if: runner.arch == 'ARM64'
+        run: |
+          cargo build --locked --release -p clampcam-app
+          Copy-Item target/release/clampcam.exe, target/release/clampcam_vcam.dll package
+      - run: pip install playwright==1.66.1
+      - run: python scripts/app.py package/clampcam.exe target/release/examples/capture.exe app-shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: app-${{ matrix.os }}
+          path: app-shots/*.png
+          retention-days: 7
