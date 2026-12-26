@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from interop import PHONE, Pauses, decode, make_video
@@ -201,22 +202,8 @@ def main() -> None:
             # 등록
             none = run("receive", "--wifi")
             check("등록 전 안내", none.returncode != 0 and "clampcam-cli pair" in none.stderr, none.stderr.splitlines()[-1])
-            pair = subprocess.Popen(
-                [PC, "pair", "--seconds", "30"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8"
-            )
-            image = folder / "qr.pgm"
-            # QR 코드는 한 번에 나오고, 안내는 표준 오류로 나옴.
-            pair_log = Log(pair.stderr)
-            pair_log.wait("QR 코드 스캔")
-            drawn = b""
-            os.set_blocking(pair.stdout.fileno(), False) if os.name != "nt" else None
-            drawn = os.read(pair.stdout.fileno(), 65536).decode("utf-8")
-            image.write_bytes(qr_image(drawn))
-            began = time.perf_counter()
-            tell(f"scan {image}")
-            log.wait("QR 코드: 읽음")
-            _, _, done = pair_log.wait("등록했습니다", limit=30)
-            check("QR 코드로 등록", pair.wait(5) == 0, f"스캔 뒤 {done - began:.1f}초")
+            ok, took = register(env, folder, log, tell)
+            check("QR 코드로 등록", ok, f"스캔 뒤 {took:.1f}초")
 
             # Wi-Fi
             out = folder / "out.h264"
@@ -247,13 +234,43 @@ def main() -> None:
             saved = json.loads((folder / "pc/phones.json").read_text(encoding="utf-8"))[0]["addr"]
             check("Wi-Fi 주소를 테더링 주소로 덮지 않음", not saved.endswith(f":{tether.port}"), "유지")
 
+            # 처음 쓰는 PC를 테더링으로 등록
+            tether.plug()
+            new = {**tethered, "CLAMPCAM_HOME": str(folder / "new")}
+            ok, took = register(new, folder, log, tell)
+            check("테더링으로 등록", ok, f"스캔 뒤 {took:.1f}초")
+            saved = json.loads((folder / "new/phones.json").read_text(encoding="utf-8"))[0]["addr"]
+            check("테더링 주소를 저장하지 않음", not (saved or "").endswith(f":{tether.port}"), saved or "주소 없음")
+            tether.unplug()
+
+            seen = len(log.lines)
             tell("forget")
-            log.wait("등록한 PC 0대")
+            log.wait("등록한 PC 0대", seen)
             gone = run("receive", "--wifi")
             check("폰에서 등록을 지운 뒤 거부", "clampcam-cli pair" in gone.stderr, gone.stderr.splitlines()[0])
         finally:
             phone.kill()
     sys.exit(failed)
+
+
+def register(env: dict, folder: Path, log: Log, tell: Callable[[str], None]) -> tuple[bool, float]:
+    """PC가 보여 준 QR 코드를 폰으로 읽어 등록. 성공했는지와 스캔한 뒤 걸린 시간."""
+    pair = subprocess.Popen(
+        [PC, "pair", "--seconds", "30"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8"
+    )
+    image = folder / "qr.pgm"
+    # QR 코드는 한 번에 나오고, 안내는 표준 오류로 나옴.
+    pair_log = Log(pair.stderr)
+    pair_log.wait("QR 코드 스캔")
+    if os.name != "nt":
+        os.set_blocking(pair.stdout.fileno(), False)
+    image.write_bytes(qr_image(os.read(pair.stdout.fileno(), 65536).decode("utf-8")))
+    began = time.perf_counter()
+    seen = len(log.lines)
+    tell(f"scan {image}")
+    log.wait("QR 코드: 읽음", seen)
+    _, _, done = pair_log.wait("등록했습니다", limit=30)
+    return pair.wait(5) == 0, done - began
 
 
 def swap(kind: str, cable: Cable | Tether, usb: str, count: int, env: dict, folder: Path, limit: float = 1) -> None:

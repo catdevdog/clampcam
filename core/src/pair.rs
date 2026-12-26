@@ -86,7 +86,12 @@ impl Pairing {
 
     /// 코드를 읽은 폰이면 등록할 정보를 돌려줌. 아직 읽지 않았으면 `None`.
     pub fn try_at(&self, addr: SocketAddr) -> Result<Option<Phone>, ConnectError> {
-        session::pair(&self.pc, addr, &self.code, Duration::from_secs(2))
+        let mut phone = session::pair(&self.pc, addr, &self.code, Duration::from_secs(2))?;
+        // 테더링 주소는 다음에 Wi-Fi로 찾을 때 쓸모가 없음.
+        if let Some(phone) = phone.as_mut().filter(|_| tether::phones().contains(&addr)) {
+            phone.addr = None;
+        }
+        Ok(phone)
     }
 }
 
