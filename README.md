@@ -1,5 +1,7 @@
 # Clampcam
 
+[![빌드](https://github.com/catdevdog/clampcam/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/catdevdog/clampcam/actions/workflows/build.yml?query=branch%3Amain)
+
 Android 폰을 PC 카메라로 쓰는 앱입니다.
 
 > **개발 중입니다.** 지금은 폰 영상을 USB로 PC에 보내는 단계까지 구현되어 있습니다.
@@ -19,21 +21,30 @@ Android 폰을 PC 카메라로 쓰는 앱입니다.
 필요한 것
 
 - Android 10 이상 폰, 데이터 전송이 되는 USB 케이블
-- PC에 [Android platform-tools](https://developer.android.com/tools/releases/platform-tools)와 [FFmpeg](https://ffmpeg.org/download.html)
+- PC에 [Android platform-tools](https://developer.android.com/tools/releases/platform-tools)와 [FFmpeg](https://ffmpeg.org/download.html). 둘 다 PATH에 추가
 
 순서
 
-아직 배포 파일이 없어 APK와 PC 도구를 직접 [빌드](#빌드)해야 합니다.
+1. [자동 빌드](https://github.com/catdevdog/clampcam/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess) 목록의 맨 위 항목을 열고, 아래쪽 Artifacts에서 `clampcam-android`와 `clampcam-windows`(또는 `clampcam-linux`)를 받아 압축을 풉니다. GitHub 로그인이 필요합니다. 직접 [빌드](#빌드)해도 됩니다.
+2. 폰에 `app-debug.apk`를 설치하고 앱을 엽니다. 화면에 나오는 순서대로 카메라 권한과 USB 디버깅을 켭니다.
+3. 케이블로 PC에 연결하고, 폰에 뜨는 USB 디버깅 허용 창에서 허용을 누릅니다.
+4. PC에서, 실행 파일이 있는 폴더의 터미널에 입력합니다.
 
-1. 폰에 APK(`android/app/build/outputs/apk/debug/app-debug.apk`)를 설치하고 앱을 엽니다. 화면에 나오는 순서대로 카메라 권한과 USB 디버깅을 켭니다.
-2. 케이블로 PC에 연결하고, 폰에 뜨는 USB 디버깅 허용 창에서 허용을 누릅니다.
-3. PC에서 실행합니다. 실행 파일은 `target/release`에 있습니다.
+Windows
 
 ```
-clampcam view
+.\clampcam.exe view
 ```
 
-다른 옵션은 `clampcam --help`에 있습니다.
+Linux
+
+```
+chmod +x clampcam && ./clampcam view
+```
+
+자동 빌드의 APK는 빌드마다 서명이 다릅니다. 새 APK를 설치할 때 오류가 나면 기존 앱을 먼저 삭제하세요.
+
+다른 옵션은 `--help`로 볼 수 있습니다.
 
 ## 빌드
 
@@ -57,7 +68,7 @@ cargo test
 cd android && ./gradlew test lint
 ```
 
-폰 없이 전체 연결을 시험하려면 PC 도구와 모의 폰을 빌드한 뒤 실행합니다. FFmpeg가 필요합니다.
+폰 없이 전체 연결을 시험하려면 PC 도구와 모의 폰을 빌드한 뒤 실행합니다. FFmpeg와 Java가 필요합니다.
 
 ```
 cargo build --release
