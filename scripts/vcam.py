@@ -241,7 +241,6 @@ def reopen(command: list, captures: list[str], times: int, tmp: Path) -> None:
     for i in range(times):
         camera = UserProcess(command, tmp)
         camera.wait_for("카메라를 켰습니다" if i % 2 else "송출 중")
-        time.sleep(i % 2 * 12)
         capture = Capture(captures[i // 2 % len(captures)], (1920, 1080), 30, 1, tmp)
         code = capture.process.finish(20)
         good += code == 0

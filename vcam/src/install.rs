@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HANDLE, WIN32_ERROR};
 use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
-use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 use crate::camera::clsid_text;
@@ -88,6 +88,10 @@ fn set_aside(target: &Path) -> io::Result<()> {
     let old = (0..).map(|i| target.with_extension(format!("{i}.old"))).find(|p| !p.exists()).unwrap();
     std::fs::rename(target, &old)?;
     unsafe { MoveFileExW(&HSTRING::from(old.as_path()), None, MOVEFILE_DELAY_UNTIL_REBOOT) }.map_err(Into::into)
+}
+
+pub fn is_admin() -> bool {
+    unsafe { IsUserAnAdmin() }.as_bool()
 }
 
 /// 이 프로그램을 관리자 권한으로 다시 실행하고 끝나길 기다림. Windows가 허용할지 묻는 창을 띄움.

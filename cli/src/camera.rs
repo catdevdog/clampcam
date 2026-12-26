@@ -46,10 +46,9 @@ fn dll() -> Result<PathBuf> {
 
 /// 권한이 없으면 관리자 권한으로 이 명령을 다시 실행함.
 fn as_admin(command: &str, f: impl FnOnce() -> std::io::Result<()>) -> Result<()> {
-    const AGAIN: &str = "CLAMPCAM_ELEVATED";
     match f() {
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && std::env::var_os(AGAIN).is_none() => {
-            std::env::set_var(AGAIN, "1");
+        // 이미 관리자인데도 막히면 다시 실행해도 같으므로 그대로 알림.
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && !install::is_admin() => {
             eprintln!("관리자 권한이 필요합니다. 화면에 뜨는 창에서 '예'를 누르세요.");
             if install::run_as_admin(command).map_err(|_| "관리자 권한을 받지 못했습니다.")? {
                 Ok(())
