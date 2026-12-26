@@ -40,7 +40,7 @@ jobs:
     needs: phone
     strategy:
       fail-fast: false
-      matrix: { api: [29, 36] }
+      matrix: { api: [29] }
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

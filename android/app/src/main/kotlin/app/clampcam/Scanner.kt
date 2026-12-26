@@ -147,7 +147,7 @@ class Scanner(context: Context, private val onRead: (String) -> Unit, private va
             val t0 = System.nanoTime()
             val r = qr.read(luma, plane.rowStride, it.width, it.height)
             Log.w(TAG, "TRACE ${it.width}x${it.height} stride ${plane.rowStride}/${plane.pixelStride} remaining ${plane.buffer.capacity()} min ${luma.minOf { b -> b.toInt() and 255 }} max ${luma.maxOf { b -> b.toInt() and 255 }} ${(System.nanoTime() - t0) / 1000000}ms $r")
-            if (traced++ == 20) dump?.writeBytes(luma)
+            if (luma.maxOf { b -> b.toInt() and 255 } > 200 && traced++ == 40) dump?.writeBytes(luma)
             r
         }
         text?.let(onRead)
