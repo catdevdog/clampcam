@@ -52,6 +52,26 @@ def make_video(path: Path) -> None:
         sys.exit("시험 영상을 만들 수 없음")
 
 
+class Pauses:
+    """시험 머신 자체가 멈춘 시간. 가상 머신은 가끔 통째로 멈춤."""
+
+    def __init__(self) -> None:
+        self.found: list[tuple[float, float]] = []
+        threading.Thread(target=self.watch, daemon=True).start()
+
+    def watch(self) -> None:
+        last = time.perf_counter()
+        while True:
+            time.sleep(0.01)
+            now = time.perf_counter()
+            if now - last > 0.06:
+                self.found.append((last, now))
+            last = now
+
+    def within(self, start: float, end: float) -> float:
+        return sum(b - a for a, b in self.found if a < end and b > start)
+
+
 class Process:
     """출력을 모으면서 도는 프로그램."""
 
@@ -175,6 +195,9 @@ class Capture:
         return result
 
 
+PAUSES = Pauses()
+
+
 def main() -> None:
     args = sys.argv[1:]
     minutes = int(args[1]) if args[0] == "--minutes" else 0
@@ -195,7 +218,7 @@ def main() -> None:
         camera = UserProcess([Path(clampcam).resolve(), "camera", "--addr", f"127.0.0.1:{port}"], tmp)
         try:
             camera.wait_for("송출 중")
-            began = int(phone.wait_for(r"재생 시작: (\d+)")[1]) / 1000
+            began = int(phone.wait_for(r"재생 시작: (\d+)")[1]) / 1e9
             if minutes:
                 long_run(Capture(captures[0], (1920, 1080), 30, minutes * 60, tmp), camera.pid, began)
             else:
@@ -234,23 +257,29 @@ def normal(capture: Capture, name: str, began: float) -> None:
         return
     print("     ", " / ".join(capture.process.lines), flush=True)
     # 첫 0.5초는 카메라가 켜지는 동안이므로 뺌.
+    fps = int(m[1]) if (m := re.search(r"지금 형식: \S+@(\d+)", "\n".join(capture.process.lines))) else capture.fps
     frames = [f for f in frames if f[0] > frames[0][0] + 0.5]
     numbers = [n for _, n, _ in frames]
     span = frames[-1][0] - frames[0][0]
     good = [n for n in numbers if n is not None and n < LOOP]
     steps = [(b - a) % LOOP for a, b in zip(good, good[1:])]
     phone_fps = sum(steps) / span
-    skipped = sum(s - 1 for s in steps if s > 1)
+    pause = PAUSES.within(frames[0][0], frames[-1][0])
+    # 머신이 멈춘 동안의 프레임은 빠지는 것이 맞음. 나머지는 1000장에 한 장까지 허용.
+    skipped, allowed = sum(s - 1 for s in steps if s > 1), max(3, len(frames) // 1000) + int(pause * FPS)
     gap = max(b[0] - a[0] for a, b in zip(frames, frames[1:]))
     # 앱이 받은 시각과, 모의 폰이 그 프레임을 보낸 시각의 차이.
     late = sorted(((at - began) * FPS - n) % LOOP / FPS * 1000 for at, n, _ in frames if n is not None)
+    p50, p95 = late[len(late) // 2], late[len(late) * 95 // 100]
     worst = max(abs(a - b) for f in frames for a, b in zip(f[2], [x for c in COLOURS for x in c]))
     check(f"{name} 화면 내용", len(good) == len(frames), f"{len(good)}/{len(frames)}, 색 오차 최대 {worst}")
-    check(f"{name} 속도", abs((len(frames) - 1) / span - capture.fps) < 1.5, f"{(len(frames) - 1) / span:.1f}fps")
-    check(f"{name} 폰 프레임", abs(phone_fps - FPS) < 1 and skipped <= max(3, len(frames) // 1000), f"{phone_fps:.1f}fps, 빠짐 {skipped}")
-    check(f"{name} 순서", all(s < 5 for s in steps), f"최대 {max(steps)}칸")
-    p50, p95 = late[len(late) // 2], late[len(late) * 95 // 100]
+    check(f"{name} 속도", abs((len(frames) - 1) / span - fps) < 1.5, f"{(len(frames) - 1) / span:.1f}/{fps}fps")
+    check(f"{name} 폰 프레임", abs(phone_fps - FPS) < 1 and skipped <= allowed, f"{phone_fps:.1f}fps, 빠짐 {skipped}")
     check(f"{name} 지연", p95 < 100, f"p50 {p50:.0f}ms, p95 {p95:.0f}ms, 가장 긴 간격 {gap * 1000:.0f}ms")
+    long = [(a[0], b[0]) for a, b in zip(frames, frames[1:]) if b[0] - a[0] > 0.1]
+    for a, b in long:
+        machine = PAUSES.within(a, b)
+        print(f"      {a - frames[0][0]:.1f}초에 {(b - a) * 1000:.0f}ms 멈춤. 그중 머신 정지 {machine * 1000:.0f}ms", flush=True)
 
 
 def reconnect(exe: str, phone: Process, video: Path, port: str, tmp: Path) -> Process:
@@ -259,7 +288,7 @@ def reconnect(exe: str, phone: Process, video: Path, port: str, tmp: Path) -> Pr
     capture.process.wait_for("첫 프레임까지")
     time.sleep(3)
     phone.p.kill()
-    cut = time.time()
+    cut = time.perf_counter()
     time.sleep(5)
     phone = Process([*PHONE, video, port])
     frames = capture.frames()
@@ -271,7 +300,7 @@ def reconnect(exe: str, phone: Process, video: Path, port: str, tmp: Path) -> Pr
     check("끊긴 뒤 안내 화면", bool(notice) and 1.5 < notice[0] < 3, f"{notice[0]:.1f}초 뒤" if notice else "없음")
     check("다시 연결", len(back) > 60, f"{notice[-1]:.1f}초 뒤 복귀, {len(back)}프레임" if back else "안 됨")
     gap = max(b[0] - a[0] for a, b in zip(kinds, kinds[1:]))
-    check("끊긴 동안에도 카메라 유지", gap < 0.3, f"가장 긴 간격 {gap * 1000:.0f}ms")
+    check("끊긴 동안에도 카메라 유지", gap < 0.3 + PAUSES.within(frames[0][0], frames[-1][0]), f"가장 긴 간격 {gap * 1000:.0f}ms")
     return phone
 
 

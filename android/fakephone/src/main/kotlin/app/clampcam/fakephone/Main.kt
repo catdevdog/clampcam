@@ -82,9 +82,9 @@ private class FileCamera(bytes: ByteArray) : Camera {
         sink.state(Event.State(true, request.lens, request.width, request.height, request.fps))
         val player = thread(start = false, name = "file-camera") {
             sink.config(config)
-            // 시험에서 PC에 나온 시각과 비교해 지연을 잼.
-            println("재생 시작: ${System.currentTimeMillis()}")
             val began = System.nanoTime()
+            // 시험에서 PC에 나온 시각과 비교해 지연을 잼.
+            println("재생 시작: $began")
             var index = 0
             var shown = 0L
             while (running === Thread.currentThread()) {

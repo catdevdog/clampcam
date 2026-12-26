@@ -41,6 +41,7 @@ jobs:
       matrix:
         os: [windows-latest, windows-11-arm]
         long: ["--minutes 10"]
+        n: [1, 2, 3]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env: { PYTHONUTF8: 1 }

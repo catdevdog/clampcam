@@ -6,11 +6,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use windows::core::{implement, IUnknown, Interface, Ref, Result, GUID, HRESULT};
+use windows::core::{implement, w, IUnknown, Interface, Ref, Result, GUID, HRESULT};
 use windows::Win32::Foundation::*;
 use windows::Win32::Media::KernelStreaming::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
 
 use crate::log::log;
 use crate::pace::{Next, Pace};
@@ -281,6 +282,8 @@ impl Drop for Worker {
 
 impl Job {
     fn run(&self, queue: &Queue) {
+        // PC가 바빠도 제때 돌게 함.
+        let _ = unsafe { AvSetMmThreadCharacteristicsW(w!("Capture"), &mut 0) };
         let now = || unsafe { MFGetSystemTime() } / 10;
         let mut pace = Pace::new(self.fps, now());
         while let Some(token) = queue.pop() {

@@ -92,6 +92,14 @@ fn camera(o: &Options) -> Result<()> {
         display.lost();
         let problem = match result {
             Ok(End::Done) => return Ok(()),
+            Ok(End::Stopped) => {
+                // 카메라를 없애면 쓰던 앱이 오류를 내므로 남겨 둠.
+                eprintln!("폰에서 송출을 중지했습니다. 다시 시작하려면 Enter를 누르세요.");
+                if std::io::stdin().read_line(&mut String::new())? == 0 {
+                    return Ok(());
+                }
+                continue;
+            }
             Ok(End::Phone) => "폰이 연결을 닫았습니다.".to_owned(),
             Err(e) if e.is::<Fatal>() => return Err(e),
             Err(e) => match e.downcast_ref::<Problem>() {

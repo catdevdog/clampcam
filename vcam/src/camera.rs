@@ -5,7 +5,9 @@ use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use windows::core::{w, Result, BOOL, GUID, HSTRING};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{
+    CreateMutexW, GetCurrentProcess, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS,
+};
 
 use crate::shared::Owner;
 
@@ -43,6 +45,8 @@ impl Camera {
                 None,
             )?;
             let camera = Camera { camera, _only_one: only_one };
+            // PC가 바빠도 영상이 밀리지 않게 함.
+            let _ = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
             camera.camera.SetString(&OWNER, &HSTRING::from(owner.as_str()))?;
             camera.camera.Start(None)?;
             Ok(camera)

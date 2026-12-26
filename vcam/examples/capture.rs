@@ -17,13 +17,14 @@ fn main() -> windows::core::Result<()> {
 #[cfg(windows)]
 mod imp {
     use std::io::Write;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, Instant};
 
     use windows::core::{w, Result, PWSTR};
     use windows::Win32::Media::DirectShow::ICreateDevEnum;
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::StructuredStorage::IPropertyBag;
     use windows::Win32::System::Com::*;
+    use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
     use windows::Win32::System::Variant::VARIANT;
 
     pub fn main() -> Result<()> {
@@ -48,7 +49,7 @@ mod imp {
                     std::process::exit(1);
                 }
                 let Some(sample) = sample else { continue };
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros();
+                let now = clock_us();
                 if first.is_none() {
                     println!("첫 프레임까지: {}ms", began.elapsed().as_millis());
                     first = Some(Instant::now());
@@ -62,6 +63,16 @@ mod imp {
             }
         }
         Ok(())
+    }
+
+    /// 모의 폰의 `System.nanoTime()`과 같은 시계.
+    fn clock_us() -> i128 {
+        let (mut count, mut per_second) = (0, 0);
+        unsafe {
+            QueryPerformanceCounter(&mut count).unwrap();
+            QueryPerformanceFrequency(&mut per_second).unwrap();
+        }
+        i128::from(count) * 1_000_000 / i128::from(per_second)
     }
 
     /// 시험 화면의 값. 위쪽 12칸의 밝기와 아래쪽 4칸의 Y, U, V.
@@ -120,9 +131,10 @@ mod imp {
         println!("형식: {}", seen.join(", "));
         if shared {
             // 함께 쓰는 앱은 형식을 바꿀 수 없음.
-            let now = reader.GetCurrentMediaType(stream)?.GetUINT64(&MF_MT_FRAME_SIZE)?;
-            println!("지금 형식: {}x{}", now >> 32, now as u32);
-            assert_eq!(now, u64::from(width) << 32 | u64::from(height));
+            let now = reader.GetCurrentMediaType(stream)?;
+            let (size, rate) = (now.GetUINT64(&MF_MT_FRAME_SIZE)?, now.GetUINT64(&MF_MT_FRAME_RATE)?);
+            println!("지금 형식: {}x{}@{}", size >> 32, size as u32, (rate >> 32) as u32 / rate as u32);
+            assert_eq!(size, u64::from(width) << 32 | u64::from(height));
             return Ok(reader);
         }
         let Some(wanted) = wanted else {

@@ -31,7 +31,7 @@ features = [
 
 [target.'cfg(windows)'.dev-dependencies.windows]
 version = "0.101"
-features = ["Win32_Media_DirectShow", "Win32_System_Com_StructuredStorage"]
+features = ["Win32_Media_DirectShow", "Win32_System_Com_StructuredStorage", "Win32_System_Performance"]
 
 [[example]]
 name = "capture"

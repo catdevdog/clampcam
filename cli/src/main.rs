@@ -80,11 +80,12 @@ enum Event<'a> {
 }
 
 /// 송출이 정상으로 끝난 까닭.
-#[derive(PartialEq)]
 enum End {
     /// 정한 시간이 지났거나, 받는 쪽이 그만둠.
     Done,
     Phone,
+    /// 사용자가 폰에서 송출을 중지함.
+    Stopped,
 }
 
 /// 영상을 보여 주는 ffplay. 끝나면 창도 닫음.
@@ -223,8 +224,10 @@ fn receive(o: &Options, view: bool) -> Result<()> {
         }
         Ok(true)
     })?;
-    if end == End::Phone {
-        eprintln!("폰이 연결을 닫았습니다.");
+    match end {
+        End::Done => {}
+        End::Phone => eprintln!("폰이 연결을 닫았습니다."),
+        End::Stopped => eprintln!("폰에서 송출을 중지했습니다."),
     }
     Ok(())
 }
@@ -316,7 +319,8 @@ fn stream(session: &Session, o: &Options, mut sink: impl FnMut(Event) -> Result<
                     eprintln!("송출 중: {}×{}, {}fps", s.width, s.height, s.fps);
                     true
                 }
-                (false, Some(r)) => return Err(stop_reason(&r)),
+                (false, Some(r)) if r == "stopped_on_phone" => return Ok(End::Stopped),
+                (false, Some(r)) => return Err(stop_reason(&r).into()),
                 (false, None) => true,
             },
             Some(SessionEvent::Closed(CloseReason::Local | CloseReason::Phone)) => return Ok(End::Phone),
@@ -350,13 +354,11 @@ fn print_summary(session: &Session) {
     );
 }
 
-fn stop_reason(code: &str) -> Box<dyn Error> {
-    let text = match code {
-        "stopped_on_phone" => return Fatal("폰에서 송출을 중지했습니다.".into()).into(),
-        "camera_in_use" => "다른 앱이 폰 카메라를 사용 중입니다. 그 앱을 닫으세요.",
-        "permission" => "폰에서 카메라 권한을 허용하세요.",
-        "camera_error" => "폰 카메라를 열 수 없습니다. 폰 앱을 다시 여세요.",
-        other => return format!("송출이 중지되었습니다: {other}").into(),
-    };
-    text.into()
+fn stop_reason(code: &str) -> String {
+    match code {
+        "camera_in_use" => "다른 앱이 폰 카메라를 사용 중입니다. 그 앱을 닫으세요.".into(),
+        "permission" => "폰에서 카메라 권한을 허용하세요.".into(),
+        "camera_error" => "폰 카메라를 열 수 없습니다. 폰 앱을 다시 여세요.".into(),
+        other => format!("송출이 중지되었습니다: {other}"),
+    }
 }
