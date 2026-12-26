@@ -21,7 +21,7 @@ import kotlin.math.abs
  * 카메라 → 인코더, 폰 화면.
  *
  * 폰 화면이 꺼지거나 바뀌어도 카메라 세션을 다시 만들지 않으려고 GPU를 거침.
- * 모든 호출은 [handler]의 스레드에서 해야 함.
+ * 모든 호출은 [handler]의 스레드에서 해야 함. 그리다가 실패하면 [onError]를 부름.
  */
 class GlPipe(
     encoder: Surface,
@@ -30,6 +30,7 @@ class GlPipe(
     sensorDegrees: Int,
     private val front: Boolean,
     handler: Handler,
+    private val onError: (RuntimeException) -> Unit,
 ) {
     private val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
     private val config: EGLConfig
@@ -45,6 +46,7 @@ class GlPipe(
     private val corners = floatBuffer(8)
     private val textureCorners = floatBuffer(8).put(floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f))
     private var lastStamp = 0L
+    private var released = false
 
     /** 기기를 기본 방향으로 들었을 때의 영상 크기. */
     private val image = if (sensorDegrees % 180 == 0) camera else Size(camera.height, camera.width)
@@ -91,7 +93,7 @@ class GlPipe(
         }
         surfaceTexture = SurfaceTexture(texture)
         surfaceTexture.setDefaultBufferSize(camera.width, camera.height)
-        surfaceTexture.setOnFrameAvailableListener({ draw() }, handler)
+        surfaceTexture.setOnFrameAvailableListener({ onFrame() }, handler)
         input = Surface(surfaceTexture)
     }
 
@@ -101,9 +103,20 @@ class GlPipe(
             EGL14.eglDestroySurface(display, it)
         }
         previewSize = size
-        previewTarget = surface
-            ?.let { EGL14.eglCreateWindowSurface(display, config, it, intArrayOf(EGL14.EGL_NONE), 0) }
-            ?.takeIf { it != EGL14.EGL_NO_SURFACE }
+        // 폰 화면이 그사이 사라졌으면 예외가 남. PC로 가는 영상은 계속 보냄.
+        previewTarget = runCatching {
+            surface?.let { EGL14.eglCreateWindowSurface(display, config, it, intArrayOf(EGL14.EGL_NONE), 0) }
+        }.getOrNull()?.takeIf { it != EGL14.EGL_NO_SURFACE }
+    }
+
+    private fun onFrame() {
+        // 해제하기 전에 도착한 알림은 리스너를 없애도 나중에 실행됨. 그때 그리면 앱이 종료됨.
+        if (released) return
+        try {
+            draw()
+        } catch (e: RuntimeException) {
+            onError(e)
+        }
     }
 
     private fun draw() {
@@ -157,6 +170,7 @@ class GlPipe(
     }
 
     fun release() {
+        released = true
         surfaceTexture.setOnFrameAvailableListener(null)
         EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
         previewTarget?.let { EGL14.eglDestroySurface(display, it) }
