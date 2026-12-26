@@ -25,12 +25,13 @@ VIEW = Path(sys.argv[2])
 
 def show(pgm: bytes | None, folder: Path) -> None:
     """카메라가 보는 그림을 바꿈."""
-    source = ["-f", "lavfi", "-i", "color=gray:s=1280x720"]
+    source = ["-f", "lavfi", "-i", "color=gray:s=380x380"]
     if pgm:
         (folder / "qr.pgm").write_bytes(pgm)
         source = ["-i", str(folder / "qr.pgm")]
     new = VIEW.with_name("new.yuv")
-    fit = "scale=-1:560,pad=1280:720:(ow-iw)/2:(oh-ih)/2:gray,format=yuyv422"
+    # 에뮬레이터는 웹캠 화면의 왼쪽 405x720만 옆으로 돌려서 씀.
+    fit = "scale=-1:380,pad=1280:720:(405-iw)/2:(oh-ih)/2:gray,format=yuyv422"
     subprocess.run(["ffmpeg", "-v", "error", "-y", *source, "-vf", fit, "-frames:v", "1", "-f", "rawvideo", new], check=True)
     new.replace(VIEW)
 
