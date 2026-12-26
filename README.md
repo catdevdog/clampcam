@@ -43,6 +43,7 @@ Android 폰을 PC 카메라로 쓰는 앱입니다.
 
 6. Zoom, OBS 등에서 `Clampcam (Windows Virtual Camera)`를 고릅니다.
 
+- 한 앱이 카메라를 쓰는 동안 다른 앱에서는 열리지 않을 수 있습니다. 앱이 카메라를 혼자 쓰는 방식으로 열면 Windows가 다른 앱을 막습니다.
 - 새 버전을 받으면 `install`을 다시 실행합니다. 지울 때는 `.\clampcam.exe uninstall`을 실행합니다.
 - 자동 빌드의 APK는 빌드마다 서명이 다릅니다. 새 APK를 설치할 때 오류가 나면 기존 앱을 먼저 삭제하세요.
 - 카메라 없이 영상만 보려면 [FFmpeg](https://ffmpeg.org/download.html)를 설치하고 `clampcam view`를 실행합니다. Linux에서도 됩니다.

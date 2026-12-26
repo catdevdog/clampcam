@@ -169,6 +169,7 @@ impl IMFMediaStream_Impl for Stream_Impl {
 
 impl IMFMediaStream2_Impl for Stream_Impl {
     fn SetStreamState(&self, value: MF_STREAM_STATE) -> Result<()> {
+        log!("상태 바꾸기: {}", value.0);
         match value {
             MF_STREAM_STATE_RUNNING => {
                 let mut state = self.state.lock().unwrap();

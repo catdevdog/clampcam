@@ -2,12 +2,13 @@
 """모의 폰의 영상이 가상 카메라를 거쳐 다른 앱까지 제대로 가는지 확인. Windows 11 전용.
 
 준비: interop.py의 준비 항목과 cargo build --release --example capture, clampcam install
-사용: scripts/vcam.py [--minutes <분>] <clampcam.exe> <capture.exe> [다른 capture.exe ...]
+사용: scripts/vcam.py [--minutes <분> | --repeat <횟수>] <clampcam.exe> <capture.exe> [다른 capture.exe ...]
 
---minutes를 주면 오래 켜 두는 시험만 함.
+--minutes는 오래 켜 두는 시험만, --repeat는 카메라를 켜자마자 여는 시험만 반복함.
 """
 
 import ctypes
+import itertools
 import msvcrt
 import re
 import subprocess
@@ -23,6 +24,7 @@ from interop import PHONE
 WIDTH, HEIGHT, FPS, LOOP = 1920, 1080, 30, 180
 # 아래쪽 네 칸의 (Y, U, V).
 COLOURS = [(63, 102, 240), (173, 42, 26), (32, 240, 118), (180, 128, 128)]
+NUMBERS = itertools.count()
 failed = False
 
 
@@ -175,7 +177,7 @@ class Capture:
     """카메라를 쓰는 앱 역할."""
 
     def __init__(self, exe: str, size: tuple[int, int], fps: int, seconds: int, tmp: Path, *mode: str) -> None:
-        self.out = tmp / f"capture-{time.monotonic_ns()}.txt"
+        self.out = tmp / f"capture-{next(NUMBERS)}.txt"
         self.seconds, self.fps = seconds, fps
         self.process = Process([exe, *map(str, size), str(fps), str(seconds), self.out, *mode])
 
@@ -200,8 +202,9 @@ PAUSES = Pauses()
 
 def main() -> None:
     args = sys.argv[1:]
-    minutes = int(args[1]) if args[0] == "--minutes" else 0
-    clampcam, *captures = args[2:] if minutes else args
+    options = {args.pop(0): int(args.pop(0)) for _ in range(2) if args[0].startswith("--")}
+    minutes, repeat = options.get("--minutes", 0), options.get("--repeat", 0)
+    clampcam, *captures = args
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         tmp = Path(folder)
         video = tmp / "in.h264"
@@ -215,6 +218,10 @@ def main() -> None:
 
         phone = Process([*PHONE, video, "0"])
         port = phone.wait_for(r"대기 중: (\d+)")[1]
+        if repeat:
+            reopen([Path(clampcam).resolve(), "camera", "--addr", f"127.0.0.1:{port}"], captures, repeat, tmp)
+            phone.p.kill()
+            sys.exit(failed)
         camera = UserProcess([Path(clampcam).resolve(), "camera", "--addr", f"127.0.0.1:{port}"], tmp)
         try:
             camera.wait_for("송출 중")
@@ -238,6 +245,22 @@ def main() -> None:
         after.finish(20)
         check("끄면 목록에서 사라짐", any("Clampcam이 없음" in l for l in after.lines), " / ".join(after.lines))
     sys.exit(failed)
+
+
+def reopen(command: list, captures: list[str], times: int, tmp: Path) -> None:
+    """켜자마자 앱이 여는 경우. 반은 목록에 나오는 즉시, 반은 송출이 시작된 뒤에 엶."""
+    good = 0
+    for i in range(times):
+        camera = UserProcess(command, tmp)
+        camera.wait_for("카메라를 켰습니다" if i % 2 else "송출 중")
+        capture = Capture(captures[i // 2 % len(captures)], (1920, 1080), 30, 1, tmp)
+        code = capture.process.finish(20)
+        good += code == 0
+        if code:
+            print(f"      {i + 1}번째 실패 ({time.perf_counter():.1f}초):", " / ".join(capture.process.lines), flush=True)
+        camera.kill()
+        time.sleep(0.5)
+    check("켜자마자 열기", good == times, f"{good}/{times}")
 
 
 def long_run(capture: Capture, pid: int, began: float) -> None:

@@ -146,6 +146,7 @@ impl IMFMediaSource_Impl for Source_Impl {
         time_format: *const GUID,
         _position: *const PROPVARIANT,
     ) -> Result<()> {
+        log!("시작 요청");
         unsafe {
             if time_format.as_ref().is_some_and(|f| *f != GUID::zeroed()) {
                 return Err(MF_E_UNSUPPORTED_TIME_FORMAT.into());
@@ -170,12 +171,14 @@ impl IMFMediaSource_Impl for Source_Impl {
     }
 
     fn Stop(&self) -> Result<()> {
+        log!("멈춤 요청");
         self.stream()?.stop()?;
         let now = PROPVARIANT::from(unsafe { MFGetSystemTime() });
         unsafe { self.events.QueueEventParamVar(MESourceStopped.0 as u32, &GUID::zeroed(), S_OK, &now) }
     }
 
     fn Pause(&self) -> Result<()> {
+        log!("일시 정지 요청");
         Err(MF_E_INVALID_STATE_TRANSITION.into())
     }
 
