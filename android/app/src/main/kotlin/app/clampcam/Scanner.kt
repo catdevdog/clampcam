@@ -48,6 +48,8 @@ class Scanner(context: Context, private val onRead: (String) -> Unit, private va
     private var preview: Surface? = null
     private var opening = false
     private var closed = false
+    private var traced = 0
+    private val dump = context.getExternalFilesDir(null)?.let { java.io.File(it, "luma.bin") }
 
     /** 화면이 다시 만들어지면 다시 호출됨. null이면 돌아온 뒤에는 이전 화면을 쓰지 않음. */
     fun setPreview(surface: Surface?) {
@@ -142,7 +144,11 @@ class Scanner(context: Context, private val onRead: (String) -> Unit, private va
             val luma = ByteArray(plane.rowStride * it.height)
             // 마지막 줄은 rowStride보다 짧을 수 있음.
             plane.buffer.get(luma, 0, minOf(luma.size, plane.buffer.remaining()))
-            qr.read(luma, plane.rowStride, it.width, it.height)
+            val t0 = System.nanoTime()
+            val r = qr.read(luma, plane.rowStride, it.width, it.height)
+            Log.w(TAG, "TRACE ${it.width}x${it.height} stride ${plane.rowStride}/${plane.pixelStride} remaining ${plane.buffer.capacity()} min ${luma.minOf { b -> b.toInt() and 255 }} max ${luma.maxOf { b -> b.toInt() and 255 }} ${(System.nanoTime() - t0) / 1000000}ms $r")
+            if (traced++ == 20) dump?.writeBytes(luma)
+            r
         }
         text?.let(onRead)
     }

@@ -115,6 +115,7 @@ def main() -> None:
             check("앱 종료", not crash, crash[:3000] or "없음")
         except SystemExit:
             picture("failed")
+            adb("pull", f"/sdcard/Android/data/{APP}/files/luma.bin", str(VIEW.with_name("luma.png")))
             print(adb("logcat", "-d", "-s", "Clampcam", "AndroidRuntime", "NsdService", "MdnsAdvertiser")[-6000:])
             raise
     sys.exit(wifi.failed)
