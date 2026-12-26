@@ -113,6 +113,12 @@ target\release\clampcam.exe install
 python scripts\vcam.py target\release\clampcam.exe target\release\examples\capture.exe
 ```
 
+실제 앱은 에뮬레이터에서 시험합니다. 가상 웹캠으로 QR 코드를 비추는 방법은 [자동 빌드 설정](.github/workflows/build.yml)의 `앱 시험`에 있습니다.
+
+```
+python3 scripts/wifi_device.py target/release/clampcam view.yuv
+```
+
 렌즈를 계속 바꿔도 앱이 종료되지 않는지는 앱을 설치한 폰이나 에뮬레이터를 adb로 연결하고 시험합니다.
 
 ```

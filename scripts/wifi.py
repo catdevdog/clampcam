@@ -211,7 +211,7 @@ def main() -> None:
     sys.exit(failed)
 
 
-def swap(cable: Cable, env: dict, folder: Path) -> None:
+def swap(cable: Cable, env: dict, folder: Path, limit: float = 1) -> None:
     """받는 동안 케이블을 뽑고 꽂기를 반복하며, 영상이 멈춘 시간을 잼."""
     cable.plug()
     pauses = Pauses()
@@ -247,7 +247,7 @@ def swap(cable: Cable, env: dict, folder: Path) -> None:
     for name, found in gaps.items():
         found.sort()
         middle = found[len(found) // 2]
-        check(f"케이블 {name} 멈춤", found[-1] <= 1, f"{len(found)}번, 가운데 {middle * 1000:.0f}ms, 최대 {found[-1] * 1000:.0f}ms")
+        check(f"케이블 {name} 멈춤", found[-1] <= limit, f"{len(found)}번, 가운데 {middle * 1000:.0f}ms, 최대 {found[-1] * 1000:.0f}ms")
     frames, errors = decode(out)
     check("전환하는 동안 수신 유지", alive, f"{frames}프레임")
     # 끊긴 순간의 프레임은 잘렸을 수 있지만, 그 뒤는 키프레임부터 다시 시작함.

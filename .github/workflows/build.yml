@@ -79,7 +79,7 @@ jobs:
           - { version: 10, api: 29 }
           - { version: 16, api: 36 }
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8

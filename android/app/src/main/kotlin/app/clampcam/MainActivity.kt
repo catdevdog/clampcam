@@ -7,11 +7,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -77,6 +79,12 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(state.live) { keepScreenOn(state.live) }
             // PC가 연결되면 카메라를 넘겨줌.
             LaunchedEffect(state.pc) { if (state.pc != null) endScan() }
+            // 송출과 스캔 화면은 항상 어두우므로 시계와 아이콘을 밝게 함.
+            val dark = state.live || scan != null
+            LaunchedEffect(dark) {
+                val style = SystemBarStyle.dark(Color.TRANSPARENT)
+                if (dark) enableEdgeToEdge(style, style) else enableEdgeToEdge()
+            }
             App(setup, state, CameraService.wifi, scan, actions)
         }
     }
