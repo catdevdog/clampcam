@@ -258,7 +258,8 @@
       min-height: 164px;
     }
     .code > :global(.qr) {
-      width: 152px !important;
+      /* 창이 가장 작을 때 152px이고, 남는 높이만큼 커짐. */
+      width: max(152px, 100vh - 408px) !important;
     }
     .words {
       min-height: 0;
