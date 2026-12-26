@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.LocalServerSocket
 import android.net.LocalSocket
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -25,8 +26,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.clampcam.link.Event
 import app.clampcam.link.Lens
+import app.clampcam.link.LinkInfo
+import app.clampcam.link.PairedPc
+import app.clampcam.link.PairingCode
 import app.clampcam.link.PhoneHello
+import app.clampcam.link.PhoneHub
 import app.clampcam.link.PhoneSession
+import app.clampcam.link.Route
 import java.io.IOException
 import kotlin.concurrent.thread
 
@@ -41,6 +47,7 @@ private const val ACTION_QUIT = "app.clampcam.QUIT"
 data class LinkState(
     /** 연결된 PC 이름. */
     val pc: String? = null,
+    val route: Route = Route.USB,
     val lenses: List<Lens> = emptyList(),
     val camera: Event.State? = null,
     /** 송출을 시작한 시각. [SystemClock.elapsedRealtime] 기준. */
@@ -57,13 +64,14 @@ data class LinkState(
 class CameraService : Service() {
     private lateinit var engine: CameraEngine
     private lateinit var wakeLock: PowerManager.WakeLock
+    private lateinit var wifiLock: WifiManager.WifiLock
+    private lateinit var hub: PhoneHub
+    private var wifiLink: WifiLink? = null
+
+    @Volatile
     private var server: LocalServerSocket? = null
 
-    @Volatile
-    private var session: PhoneSession? = null
-
-    @Volatile
-    private var socket: LocalSocket? = null
+    private val identity by lazy { loadIdentity(this) }
 
     @Volatile
     private var closing = false
@@ -81,6 +89,11 @@ class CameraService : Service() {
         engine = CameraEngine(this)
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "clampcam:live")
+        // 절전을 위해 Wi-Fi가 데이터를 모아서 보내면 영상이 끊겨 보임.
+        wifiLock = getSystemService(WifiManager::class.java)
+            .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "clampcam:live")
+        wifiLock.setReferenceCounted(false)
+        hub = PhoneHub(engine, listener)
         try {
             enterForeground()
         } catch (e: IllegalStateException) {
@@ -90,7 +103,12 @@ class CameraService : Service() {
         }
         running = this
         state = LinkState(lenses = engine.lenses.map { it.lens })
-        thread(name = "clampcam-listen") { listen() }
+        thread(name = "clampcam-listen") {
+            // 처음에는 키를 만드느라 조금 걸림.
+            val link = WifiLink(this, identity, hub, ::hello, ::nowUs) { if (!closing) wifi = it }
+            synchronized(this) { if (closing) link.close() else wifiLink = link }
+            listen()
+        }
     }
 
     private fun enterForeground() {
@@ -117,9 +135,12 @@ class CameraService : Service() {
     }
 
     override fun onDestroy() {
-        closing = true
+        synchronized(this) {
+            closing = true
+            wifiLink?.close()
+        }
         running = null
-        socket?.disconnect()
+        if (::hub.isInitialized) hub.close()
         // close만으로는 기다리는 accept가 끝나지 않음.
         server?.let {
             try {
@@ -131,20 +152,30 @@ class CameraService : Service() {
         }
         engine.release()
         if (wakeLock.isHeld) wakeLock.release()
+        if (wifiLock.isHeld) wifiLock.release()
         state = LinkState()
         super.onDestroy()
     }
 
     fun stopStreaming() {
-        session?.stopFromPhone()
+        hub.stopFromPhone()
     }
 
     fun switchLens(lens: Lens) {
-        session?.switchLens(lens)
+        hub.switchLens(lens)
     }
 
     fun setZoom(zoom: Float) {
-        session?.setZoomFromPhone(zoom)
+        hub.setZoomFromPhone(zoom)
+    }
+
+    /** null이면 등록을 그만둠. */
+    fun scanned(code: PairingCode?) {
+        wifiLink?.scanned(code)
+    }
+
+    fun forget(pc: PairedPc) {
+        wifiLink?.forget(pc)
     }
 
     val preview get() = engine::setPreview
@@ -159,8 +190,11 @@ class CameraService : Service() {
                 if (!closing) Log.w(TAG, "연결 대기 중단", e)
                 break
             }
-            client.use {
-                if (isAdb(it)) serve(it)
+            // 같은 PC가 이전 연결이 끊긴 것을 알기 전에 다시 접속할 수 있어, 따로 처리.
+            thread(name = "clampcam-link") {
+                client.use {
+                    if (isAdb(it)) serve(it)
+                }
             }
         }
     }
@@ -190,40 +224,47 @@ class CameraService : Service() {
     }
 
     private fun serve(client: LocalSocket) {
-        val listener = object : PhoneSession.Listener {
-            override fun onConnected(pcName: String) {
-                state = state.copy(pc = pcName, camera = null)
-                refresh()
-            }
-
-            override fun onState(state: Event.State) = show(state)
-        }
         try {
             // PC는 1초마다 PING을 보냄.
             client.soTimeout = 5000
-            socket = client
-            val name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
-            val current = PhoneSession(
+            PhoneSession(
                 input = client.inputStream,
                 output = client.outputStream,
-                hello = PhoneHello(name = name, app = BuildConfig.VERSION_NAME, lenses = state.lenses),
-                camera = engine,
-                clockUs = { SystemClock.elapsedRealtimeNanos() / 1000 },
-                listener = listener,
+                hello = hello(),
+                route = Route.USB,
+                hub = hub,
+                clockUs = ::nowUs,
                 disconnect = client::disconnect,
-            )
-            session = current
-            current.run()
+            ).run()
         } catch (e: IOException) {
             Log.w(TAG, "연결 실패", e)
-        } finally {
-            session = null
-            socket = null
-            if (!closing) {
-                state = state.copy(pc = null, camera = null)
-                refresh()
-                mainExecutor.execute { stopIfUnused() }
+        }
+    }
+
+    private fun hello() = PhoneHello(
+        name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL,
+        app = BuildConfig.VERSION_NAME,
+        lenses = state.lenses,
+        id = identity.id,
+    )
+
+    private fun nowUs() = SystemClock.elapsedRealtimeNanos() / 1000
+
+    private val listener = object : PhoneHub.Listener {
+        override fun onLink(link: LinkInfo?) {
+            if (closing) return
+            state = when {
+                link == null -> state.copy(pc = null, camera = null)
+                // 경로만 바뀌면 송출은 이어짐.
+                state.pc != null -> state.copy(pc = link.pc, route = link.route)
+                else -> state.copy(pc = link.pc, route = link.route, camera = null)
             }
+            refresh()
+            if (link == null) mainExecutor.execute { stopIfUnused() }
+        }
+
+        override fun onState(state: Event.State) {
+            if (!closing) show(state)
         }
     }
 
@@ -238,6 +279,9 @@ class CameraService : Service() {
         synchronized(wakeLock) {
             if (state.live && !wakeLock.isHeld) wakeLock.acquire(MAX_LIVE_MS)
             if (!state.live && wakeLock.isHeld) wakeLock.release()
+            val wireless = state.live && state.route == Route.WIFI
+            if (wireless && !wifiLock.isHeld) wifiLock.acquire()
+            if (!wireless && wifiLock.isHeld) wifiLock.release()
         }
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
     }
@@ -270,6 +314,9 @@ class CameraService : Service() {
         private const val MAX_LIVE_MS = 24 * 60 * 60 * 1000L
 
         var state by mutableStateOf(LinkState())
+            private set
+
+        var wifi by mutableStateOf(WifiState())
             private set
 
         /** 실행 중인 서비스. 같은 프로세스의 화면에서만 사용. */

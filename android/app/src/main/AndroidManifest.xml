@@ -9,8 +9,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 같은 네트워크에 있는 PC의 접속을 받음 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- 폰에 저장하는 정보가 없어 백업 규칙이 필요 없음 -->
+    <!-- 키와 등록한 PC는 백업에서 항상 빠지는 noBackupFilesDir에만 저장하므로 백업 규칙이 필요 없음 -->
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

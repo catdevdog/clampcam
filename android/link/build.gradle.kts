@@ -16,6 +16,7 @@ kotlin {
 
 dependencies {
     api(libs.serialization.json)
+    implementation(libs.zxing)
     testImplementation(kotlin("test"))
 }
 

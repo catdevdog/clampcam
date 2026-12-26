@@ -7,11 +7,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,8 +25,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import app.clampcam.link.PairingCode
 import app.clampcam.ui.App
 import app.clampcam.ui.AppActions
+import app.clampcam.ui.Scan
 import app.clampcam.ui.Setup
 
 // UsbManager에 있지만 공개 상수가 아님.
@@ -33,6 +37,8 @@ private const val USB_STATE = "android.hardware.usb.action.USB_STATE"
 class MainActivity : ComponentActivity() {
     private var setup by mutableStateOf(Setup())
     private var permissionBlocked = false
+    private var scan by mutableStateOf<Scan?>(null)
+    private var scanner: Scanner? = null
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         // 더 이상 물어볼 수 없으면 설정으로 안내.
@@ -61,11 +67,25 @@ class MainActivity : ComponentActivity() {
             setZoom = { CameraService.running?.setZoom(it) },
             preview = { surface, size -> CameraService.running?.preview?.invoke(surface, size) },
             dim = ::dim,
+            openWifiSettings = { open(Intent(Settings.ACTION_WIFI_SETTINGS)) },
+            scan = ::startScan,
+            cancelScan = ::endScan,
+            scanPreview = { scanner?.setPreview(it) },
+            cancelPairing = { CameraService.running?.scanned(null) },
+            forget = { CameraService.running?.forget(it) },
         )
         setContent {
             val state = CameraService.state
             LaunchedEffect(state.live) { keepScreenOn(state.live) }
-            App(setup, state, actions)
+            // PC가 연결되면 카메라를 넘겨줌.
+            LaunchedEffect(state.pc) { if (state.pc != null) endScan() }
+            // 송출과 스캔 화면은 항상 어두우므로 시계와 아이콘을 밝게 함.
+            val dark = state.live || scan != null
+            LaunchedEffect(dark) {
+                val style = SystemBarStyle.dark(Color.TRANSPARENT)
+                if (dark) enableEdgeToEdge(style, style) else enableEdgeToEdge()
+            }
+            App(setup, state, CameraService.wifi, scan, actions)
         }
     }
 
@@ -83,8 +103,37 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         unregisterReceiver(usbReceiver)
+        endScan()
         CameraService.onHidden()
         super.onStop()
+    }
+
+    private fun startScan() {
+        val next = Scanner(
+            this,
+            onRead = { text -> runOnUiThread { onRead(text) } },
+            onError = { runOnUiThread { scan = scan?.copy(problem = Scan.Problem.CAMERA) } },
+        )
+        scanner = next
+        scan = Scan(next.size)
+    }
+
+    private fun onRead(text: String) {
+        // 이미 읽은 코드의 알림이 여러 번 올 수 있음.
+        if (scan == null) return
+        val code = PairingCode.parse(text)
+        if (code == null) {
+            scan = scan?.copy(problem = Scan.Problem.OTHER_CODE)
+        } else {
+            endScan()
+            CameraService.running?.scanned(code)
+        }
+    }
+
+    private fun endScan() {
+        scan = null
+        scanner?.close()
+        scanner = null
     }
 
     private fun refresh() {

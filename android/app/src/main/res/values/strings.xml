@@ -20,6 +20,25 @@
     <string name="step_cable_help">Use a cable that carries data. A charge-only cable is not detected.</string>
     <string name="step_pc">Start Clampcam on your PC</string>
     <string name="step_pc_help">If this phone asks to allow USB debugging, tap Allow.</string>
+    <string name="step_wifi">Join a Wi-Fi network</string>
+    <string name="step_wifi_help">Your phone and PC must be on the same network.</string>
+    <string name="step_wifi_action">Open Wi-Fi settings</string>
+    <string name="step_pair">Pair with your PC</string>
+    <string name="step_pair_help">On your PC, run clampcam pair. Then scan the QR code it shows. You only do this once.</string>
+    <string name="step_pair_action">Scan QR code</string>
+    <string name="step_pair_waiting_help">Your PC is looking for this phone. If the PC asks for an address, enter this: %1$s</string>
+    <string name="step_pc_wifi_help">On your PC, run clampcam camera.</string>
+    <string name="route_wifi">Wi-Fi</string>
+    <string name="route_usb">USB cable</string>
+    <string name="pcs_title">Paired PCs</string>
+    <string name="pcs_remove">Remove</string>
+    <string name="pcs_remove_description">Remove %1$s</string>
+    <string name="pcs_add">Pair another PC</string>
+    <string name="cancel">Cancel</string>
+    <string name="scan_title">Scan the QR code</string>
+    <string name="scan_help">Point the camera at the code on your PC screen.</string>
+    <string name="scan_other_code">This is not a Clampcam code. Scan the one shown by clampcam pair.</string>
+    <string name="scan_camera">The camera could not be opened. Close other apps that use the camera, then try again.</string>
 
     <string name="connected_title">Connected to %1$s</string>
     <string name="connected_body">The camera is off. Start it from your PC.</string>
@@ -28,7 +47,8 @@
     <string name="connected_error">The camera could not be opened. Restart this app, then try again.</string>
 
     <string name="live">Live %1$s</string>
-    <string name="live_to">To %1$s over USB</string>
+    <string name="live_to_usb">To %1$s over USB</string>
+    <string name="live_to_wifi">To %1$s over Wi-Fi</string>
     <string name="live_stop">Stop</string>
     <string name="live_front">Front camera</string>
     <string name="live_back">Back camera</string>
