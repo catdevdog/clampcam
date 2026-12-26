@@ -16,15 +16,18 @@ import kotlin.concurrent.thread
 /**
  * 실제 폰 없이 PC 쪽을 시험하는 모의 폰. 연결 코드는 Android 앱과 같음.
  *
- * 사용법: `fakephone <파일.h264> <포트>`. 파일은 AUD가 포함된 Annex B여야 함.
- * 실행 중에 `stop`을 입력하면 사용자가 폰에서 중지한 것처럼 동작함.
+ * 사용법: `fakephone <후면.h264> <포트> [전면.h264]`. 후면은 1080p, 전면은 720p, AUD가 포함된 Annex B여야 함.
+ * 실행 중에 `stop`이나 `lens`를 입력하면 사용자가 폰에서 중지하거나 렌즈를 바꾼 것처럼 동작함.
  */
 fun main(args: Array<String>) {
-    val camera = FileCamera(File(args[0]).readBytes())
+    val back = Lens("back", "back", 0.5f, 10f, listOf(listOf(1920, 1080)), 30, true)
+    val front = Lens("front", "front", 1f, 4f, listOf(listOf(1280, 720)), 30, false)
+    val files = listOfNotNull(back to args[0], args.getOrNull(2)?.let { front to it })
+    val camera = FileCamera(files.associate { (lens, file) -> lens.id to Clip(lens.sizes[0], File(file).readBytes()) })
     val hello = PhoneHello(
         name = "모의 폰",
         app = "0.1.0",
-        lenses = listOf(Lens("back", "back", 0.5f, 10f, listOf(listOf(1920, 1080), listOf(1280, 720)), 30, true)),
+        lenses = files.map { it.first },
     )
     val listener = object : PhoneSession.Listener {
         override fun onConnected(pcName: String) = println("연결됨: $pcName")
@@ -33,7 +36,12 @@ fun main(args: Array<String>) {
     ServerSocket(args[1].toInt(), 1, InetAddress.getLoopbackAddress()).use { server ->
         println("대기 중: ${server.localPort}")
         thread(isDaemon = true) {
-            generateSequence(::readLine).filter { it == "stop" }.forEach { _ -> session?.stopFromPhone() }
+            for (line in generateSequence(::readLine)) {
+                when (line) {
+                    "stop" -> session?.stopFromPhone()
+                    "lens" -> session?.switchLens(if (camera.lens == back.id) front else back)
+                }
+            }
         }
         while (true) {
             server.accept().use { socket ->
@@ -55,22 +63,12 @@ private var session: PhoneSession? = null
 
 private fun nowUs() = System.nanoTime() / 1000
 
-private class FileCamera(bytes: ByteArray) : Camera {
-    private class Unit(val data: ByteArray, val key: Boolean)
+/** 렌즈 하나의 영상. */
+private class Clip(val size: List<Int>, bytes: ByteArray) {
+    class Unit(val data: ByteArray, val key: Boolean)
 
-    private val config: ByteArray
-    private val units: List<Unit>
-
-    @Volatile
-    private var running: Thread? = null
-
-    @Volatile
-    private var wantKeyframe = false
-
-    var keyframeRequests = 0
-        private set
-    var lowestBitrate = Int.MAX_VALUE
-        private set
+    val config: ByteArray
+    val units: List<Unit>
 
     init {
         val nals = splitNals(bytes)
@@ -84,13 +82,33 @@ private class FileCamera(bytes: ByteArray) : Camera {
         }
         units = groups.map { g -> Unit(g.reduce(ByteArray::plus), g.any { type(it) == 5 }) }
     }
+}
+
+private class FileCamera(private val clips: Map<String, Clip>) : Camera {
+    @Volatile
+    var lens = ""
+        private set
+
+    @Volatile
+    private var running: Thread? = null
+
+    @Volatile
+    private var wantKeyframe = false
+
+    var keyframeRequests = 0
+        private set
+    var lowestBitrate = Int.MAX_VALUE
+        private set
 
     override fun start(request: Command.Start, sink: VideoSink) {
         stop()
         lowestBitrate = request.bitrate
-        sink.state(Event.State(true, request.lens, request.width, request.height, request.fps))
+        lens = request.lens
+        val clip = clips.getValue(lens)
+        val units = clip.units
+        sink.state(Event.State(true, lens, clip.size[0], clip.size[1], request.fps))
         val player = thread(start = false, name = "file-camera") {
-            sink.config(config)
+            sink.config(clip.config)
             val began = System.nanoTime()
             // 시험에서 PC에 나온 시각과 비교해 지연을 잼.
             println("재생 시작: $began")
