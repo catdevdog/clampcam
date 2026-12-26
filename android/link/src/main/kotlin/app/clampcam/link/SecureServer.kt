@@ -104,7 +104,8 @@ class SecureServer(
             if (!done.await(HANDSHAKE_MS.toLong(), TimeUnit.MILLISECONDS)) raw.close()
         }
         try {
-            val socket = context.socketFactory.createSocket(raw, null, raw.port, true) as SSLSocket
+            // 이름을 비워 두면 주소의 이름을 네트워크에 물을 수 있어 숫자로 된 주소를 넣음.
+            val socket = context.socketFactory.createSocket(raw, raw.inetAddress.hostAddress, raw.port, true) as SSLSocket
             socket.useClientMode = false
             socket.needClientAuth = true
             socket.enabledProtocols = arrayOf("TLSv1.3")

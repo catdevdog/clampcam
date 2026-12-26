@@ -1,7 +1,8 @@
 //! 폰까지 가는 길을 고르고, 끊기거나 더 나은 길이 생기면 갈아탐.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::mpsc::{sync_channel, Receiver};
+use std::sync::mpsc::{channel, sync_channel, Receiver};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -211,34 +212,47 @@ impl Links {
     fn open_wifi(&self, only: Option<Id>, limit: Duration) -> Result<Link> {
         let phones: Vec<_> = self.store.phones()?.into_iter().filter(|p| only.is_none_or(|id| p.id == id)).collect();
         let until = Instant::now() + limit;
-        let mut tried: Vec<(SocketAddr, Instant)> = Vec::new();
+        // 폰이 닿지 않는 주소도 함께 알릴 수 있으므로, 모든 주소에 동시에 접속하고 먼저 된 것을 씀.
+        let (tx, results) = channel();
+        // 접속하는 중이면 None, 끝났으면 끝난 시각.
+        let mut tried: HashMap<SocketAddr, Option<Instant>> = HashMap::new();
         let mut problem = None;
         loop {
             for phone in &phones {
                 for addr in self.addresses(phone) {
                     // 앱을 막 연 폰일 수 있으므로 거부한 주소도 잠시 뒤에 다시 시도함.
-                    if tried.iter().any(|(a, at)| *a == addr && at.elapsed() < Duration::from_secs(1)) {
+                    if tried.get(&addr).is_some_and(|at| at.is_none_or(|at| at.elapsed() < Duration::from_secs(1))) {
                         continue;
                     }
-                    match Session::connect(Path::Network(addr, phone.id), &self.pc, NETWORK_TIMEOUT) {
-                        Ok(session) => {
-                            let name = session.phone.name.clone();
-                            self.store.remember(Phone { id: phone.id, name, addr: Some(addr) })?;
-                            return Ok(Link { session, _forward: None });
-                        }
-                        // 기다려도 나아지지 않는 문제.
-                        Err(e @ (ConnectError::NotRegistered | ConnectError::Busy | ConnectError::VersionMismatch { .. })) => {
-                            return Err(describe(&e, &phone.name).into())
-                        }
-                        // 예전 주소를 다른 기기가 쓰고 있을 수 있음.
-                        Err(ConnectError::WrongPhone) => {}
-                        Err(e) => problem = Some(describe(&e, &phone.name)),
-                    }
-                    tried.retain(|(a, _)| *a != addr);
-                    tried.push((addr, Instant::now()));
+                    tried.insert(addr, None);
+                    let (tx, pc, phone) = (tx.clone(), self.pc.clone(), phone.clone());
+                    thread::spawn(move || {
+                        let result = Session::connect(Path::Network(addr, phone.id), &pc, NETWORK_TIMEOUT);
+                        let _ = tx.send((phone, addr, result));
+                    });
                 }
             }
-            if Instant::now() >= until {
+            if let Ok((phone, addr, result)) = results.recv_timeout(Duration::from_millis(50)) {
+                tried.insert(addr, Some(Instant::now()));
+                match result {
+                    Ok(session) => {
+                        let name = session.phone.name.clone();
+                        self.store.remember(Phone { id: phone.id, name, addr: Some(addr) })?;
+                        return Ok(Link { session, _forward: None });
+                    }
+                    // 기다려도 나아지지 않는 문제.
+                    Err(e @ (ConnectError::NotRegistered | ConnectError::Busy | ConnectError::VersionMismatch { .. })) => {
+                        return Err(describe(&e, &phone.name).into())
+                    }
+                    // 예전 주소를 다른 기기가 쓰고 있을 수 있음.
+                    Err(ConnectError::WrongPhone) => {}
+                    Err(e) => problem = Some(describe(&e, &phone.name)),
+                }
+                continue;
+            }
+            // 이미 시작한 접속은 결과를 기다림.
+            let waiting = tried.values().any(Option::is_none);
+            if Instant::now() >= until + if waiting { NETWORK_TIMEOUT } else { Duration::ZERO } {
                 let names: Vec<_> = phones.iter().map(|p| p.name.as_str()).collect();
                 return Err(problem
                     .unwrap_or_else(|| {
@@ -251,7 +265,6 @@ impl Links {
                     })
                     .into());
             }
-            thread::sleep(Duration::from_millis(50));
         }
     }
 

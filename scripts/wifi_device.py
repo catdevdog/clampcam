@@ -90,15 +90,22 @@ def main() -> None:
             check("카메라로 QR 코드를 찍어 등록", pair.wait(5) == 0, f"코드를 보여 준 뒤 {done - began:.1f}초")
 
             services = adb("shell", "dumpsys", "servicediscovery")
+            print("TRACE", services[-1500:])
+            import socket, struct
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)
+            s.sendto(bytes.fromhex("000100000001000000000000") + b"\x09_clampcam\x04_tcp\x05local\x00" + b"\x00\x0c\x80\x01", ("224.0.0.251", 5353))
+            try: print("TRACE 밖에서 찾기", s.recvfrom(4096))
+            except OSError as e: print("TRACE 밖에서 찾기", e)
             check("네트워크에 알림", "_clampcam._tcp" in services, re.findall(r"clampcam-\w+", services)[-1:])
 
             out = folder / "out.h264"
             got = subprocess.Popen(
-                [PC, "receive", "--wifi", "--seconds", "8", "--out", out], env=env, stderr=subprocess.PIPE, encoding="utf-8"
+                [PC, "receive", "--wifi", "--seconds", "12", "--out", out], env=env, stderr=subprocess.PIPE, encoding="utf-8"
             )
-            time.sleep(5)
+            time.sleep(9)
             picture("live")
             said = got.communicate()[1]
+            print("TRACE", said)
             frames, errors = decode(out)
             check("Wi-Fi 수신", "Wi-Fi로 연결됨" in said and frames > 20, f"{frames}프레임")
             check("Wi-Fi 화면 깨짐", not errors, errors.strip()[:200] or "없음")
