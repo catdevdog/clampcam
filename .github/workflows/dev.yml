@@ -55,6 +55,7 @@ jobs:
       - run: choco install ffmpeg --no-progress -y
       - shell: pwsh
         run: |
+          foreach ($k in 'webcam', 'webcam\NonPackaged') { reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$k" /v Value /d Allow /f }
           reg add HKLM\SOFTWARE\Clampcam /v Log /d C:\Windows\Temp\clampcam.log /f
           out\clampcam.exe install
           reg query "HKLM\SOFTWARE\Classes\CLSID\{97209321-BB20-48C2-A2E9-C74DBBB23EA4}" /s
@@ -63,5 +64,3 @@ jobs:
         shell: pwsh
         run: |
           Get-Content C:\Windows\Temp\clampcam.log -ErrorAction SilentlyContinue
-          Get-WinEvent -FilterHashtable @{LogName='Application';Level=1,2;StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue | Select-Object -First 8 | Format-List TimeCreated, ProviderName, Message | Out-String
-          foreach ($l in 'Microsoft-Windows-MF-FrameServer/Camera_FrameServer') { Get-WinEvent -LogName $l -MaxEvents 30 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message | Out-String }

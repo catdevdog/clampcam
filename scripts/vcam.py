@@ -67,7 +67,7 @@ class Process:
                 if m := re.search(pattern, line):
                     return m
             time.sleep(0.05)
-        sys.exit(f"{limit}초 안에 나오지 않음: {pattern}\n" + "\n".join(self.lines))
+        sys.exit(f"{limit}초 안에 나오지 않음: {pattern}\n" + "\n".join(self.lines[-20:]))
 
     def finish(self, limit: float) -> int:
         try:

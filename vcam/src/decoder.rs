@@ -36,7 +36,7 @@ impl Decoder {
             MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
             let mft: IMFTransform = CoCreateInstance(&CLSID_MSH264DecoderMFT, None, CLSCTX_INPROC_SERVER)?;
             // 프레임을 모으지 않고 하나 받으면 바로 하나 내보냄.
-            mft.cast::<ICodecAPI>()?.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true))?;
+            mft.cast::<ICodecAPI>()?.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(1u32))?;
             let input = MFCreateMediaType()?;
             input.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             input.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
