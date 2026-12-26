@@ -59,6 +59,11 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: cargo build --locked --release --workspace
+      # 글꼴이 실행 파일에 들어 있어 라이선스를 함께 줌. 폴더가 다르면 묶음 안의 경로가 바뀌므로 옮겨 담음.
+      - shell: bash
+        run: |
+          cp LICENSE target/release/LICENSE.txt
+          cp android/app/src/main/assets/licenses/ibm-plex-sans-kr-OFL.txt target/release/
       - uses: actions/upload-artifact@v7
         with:
           name: clampcam-${{ matrix.name }}
@@ -67,6 +72,8 @@ jobs:
             target/release/clampcam.exe
             target/release/clampcam-cli.exe
             target/release/clampcam_vcam.dll
+            target/release/LICENSE.txt
+            target/release/ibm-plex-sans-kr-OFL.txt
           if-no-files-found: error
 
   android:

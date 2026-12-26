@@ -343,6 +343,7 @@ clampcam/
 - Windows 서명: SignPath Foundation 신청 [19]. 조건은 OSI 라이선스, 공개 저장소, 서명 정책 문서, 다중 인증. 승인 보장 없음
   - Azure Artifact Signing은 개인 개발자의 경우 미국, 캐나다만 가능 [20]
   - 서명해도 초기에는 SmartScreen 경고가 나올 수 있음 [20]
+- 라이브러리 라이선스: 실행 파일과 APK에 들어간 오픈소스 라이브러리의 고지 목록을 아직 만들지 않음. 1.0 배포 전에 추가
 - Android: Google Play와 GitHub APK 병행
 - 이름: "Clampcam"은 웹 검색 1회에서 동명 제품을 찾지 못함. 상표와 스토어 검색은 하지 않음
 
