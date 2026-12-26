@@ -1,0 +1,67 @@
+name: 가상 카메라 개발
+on:
+  push:
+    branches: [claude/vcam]
+concurrency: { group: dev, cancel-in-progress: true }
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - run: ./gradlew :fakephone:installDist
+        working-directory: android
+      - uses: actions/upload-artifact@v7
+        with: { name: fakephone, path: android/fakephone/build/install/fakephone, retention-days: 1 }
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add i686-pc-windows-msvc ${{ matrix.target }}
+      - run: cargo build --locked --release --target ${{ matrix.target }} --workspace --example capture --bins --lib
+      - run: cargo build --locked --release --target i686-pc-windows-msvc -p clampcam-vcam --example capture
+      - shell: pwsh
+        run: |
+          mkdir out
+          cp target/${{ matrix.target }}/release/clampcam.exe, target/${{ matrix.target }}/release/clampcam_vcam.dll out
+          cp target/${{ matrix.target }}/release/examples/capture.exe out/capture64.exe
+          cp target/i686-pc-windows-msvc/release/examples/capture.exe out/capture32.exe
+      - uses: actions/upload-artifact@v7
+        with: { name: "win-${{ matrix.os }}", path: out, retention-days: 1 }
+  vcam:
+    needs: [phone, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env: { PYTHONUTF8: 1 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/download-artifact@v8
+        with: { name: "win-${{ matrix.os }}", path: out }
+      - uses: actions/download-artifact@v8
+        with: { name: fakephone, path: android/fakephone/build/install/fakephone }
+      - run: choco install ffmpeg --no-progress -y
+      - shell: pwsh
+        run: |
+          reg add HKLM\SOFTWARE\Clampcam /v Log /d C:\Windows\Temp\clampcam.log /f
+          out\clampcam.exe install
+          reg query "HKLM\SOFTWARE\Classes\CLSID\{97209321-BB20-48C2-A2E9-C74DBBB23EA4}" /s
+      - run: python scripts/vcam.py out/clampcam.exe out/capture64.exe out/capture32.exe
+      - if: always()
+        shell: pwsh
+        run: |
+          Get-Content C:\Windows\Temp\clampcam.log -ErrorAction SilentlyContinue
+          Get-WinEvent -FilterHashtable @{LogName='Application';Level=1,2;StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue | Select-Object -First 8 | Format-List TimeCreated, ProviderName, Message | Out-String
+          foreach ($l in 'Microsoft-Windows-MF-FrameServer/Camera_FrameServer') { Get-WinEvent -LogName $l -MaxEvents 30 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message | Out-String }
