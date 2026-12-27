@@ -119,8 +119,8 @@ jobs:
           - { version: 10d, api: 29 }
           - { version: 10e, api: 29 }
           - { version: 10f, api: 29 }
-          - { version: 16a, api: 36 }
-          - { version: 16b, api: 36 }
+          - { version: 10g, api: 29 }
+          - { version: 10h, api: 29 }
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

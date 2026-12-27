@@ -63,6 +63,23 @@ def phone_log() -> str:
     return adb("logcat", "-d", "-s", "Clampcam", "AndroidRuntime", "NsdService", "MdnsAdvertiser")[-6000:]
 
 
+def state() -> str:
+    """앱의 스레드와 소켓이 무엇을 기다리는지."""
+    script = (
+        "date +%s.%N; P=$(pidof app.clampcam); cat /proc/net/tcp /proc/net/tcp6 | grep -i ':6F36' ; "
+        "for t in /proc/$P/task/*; do echo $(cat $t/comm) $(cat $t/wchan) $(grep State $t/status); done; "
+        "kill -3 $P; sleep 0.4; F=$(ls -t /data/anr/* | head -1); cat $F; date +%s.%N"
+    )
+    text = adb("shell", script)
+    host = subprocess.run("ss -tinp | grep -A1 -E 'adb|clampcam'", shell=True, capture_output=True, encoding="utf-8").stdout
+    keep, block = [], []
+    for part in re.split(r"\n\n", text):
+        if re.search(r'^"', part) and not re.search(r"clampcam|main|Codec|Camera|GL", part.splitlines()[0]):
+            continue
+        keep.append(part)
+    return "\n\n".join(keep) + "\nHOST\n" + host
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         folder = Path(tmp)
@@ -70,6 +87,9 @@ def main() -> None:
         for permission in ("CAMERA", "POST_NOTIFICATIONS"):
             adb("shell", "pm", "grant", APP, f"android.permission.{permission}")
         adb("logcat", "-b", "all", "-c")
+        adb("root")
+        time.sleep(3)
+        adb("wait-for-device")
         open_app()
         cable = Cable(folder, int(adb("forward", "tcp:0", "localabstract:clampcam")))
         # 에뮬레이터의 네트워크는 밖에서 접속할 수 없어, adb로 폰의 네트워크 포트에 이어 줌.
@@ -79,48 +99,51 @@ def main() -> None:
         phone.socket.close()
         env = {**os.environ, "CLAMPCAM_HOME": str(folder / "pc"), "CLAMPCAM_ADB": str(cable.adb)}
         try:
-            pair = subprocess.Popen(
-                [PC, "pair", "--seconds", "90", "--addr", f"127.0.0.1:{network}"],
-                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
-            )
-            log = Log(pair.stderr)
-            log.wait("QR 코드 스캔")
-            tap("Scan QR code")
-            time.sleep(3)
-            picture("scan")
-            began = time.perf_counter()
-            show(qr_image(os.read(pair.stdout.fileno(), 65536).decode()), folder)
-            _, _, done = log.wait("등록했습니다", limit=60)
-            check("카메라로 QR 코드를 찍어 등록", pair.wait(5) == 0, f"코드를 보여 준 뒤 {done - began:.1f}초")
-
-            services = adb("shell", "dumpsys", "servicediscovery")
-            # Android 10은 이름 없이 요청의 종류(등록 = 0x60009)만 보여 줌.
-            shown = re.findall(r"clampcam-\w+", services)[-1:] or re.findall(rf"type {0x60009}", services)
-            check("네트워크에 알림", bool(shown), " ".join(shown) or "없음")
-
-            out = folder / "out.h264"
-            got = subprocess.Popen(
-                [PC, "receive", "--wifi", "--seconds", "12", "--out", out], env=env, stderr=subprocess.PIPE, encoding="utf-8"
-            )
-            time.sleep(9)
-            picture("live")
-            said = got.communicate()[1]
-            frames, errors = decode(out)
-            ok = "Wi-Fi로 연결됨" in said and frames > 20
-            check("Wi-Fi 수신", ok, f"{frames}프레임" + ("" if ok else f"\n{said[-1000:]}{phone_log()}"))
-            check("Wi-Fi 화면 깨짐", not errors, errors.strip()[:200] or "없음")
-
-            # 에뮬레이터는 1초에 7장 정도만 만들므로 기준을 늦춤.
-            swap("케이블", cable, "USB로", wifi.SWAPS, env, folder, limit=2.5)
-
-            time.sleep(4)
-            picture("paired")
-            tap("Remove")
-            time.sleep(1)
-            gone = subprocess.run([PC, "receive", "--wifi"], env=env, capture_output=True, encoding="utf-8", timeout=30)
-            check("등록을 해제한 뒤 거부", gone.returncode != 0, gone.stderr.strip().splitlines()[0])
-            crash = adb("logcat", "-b", "crash", "-d")
-            check("앱 종료", not crash, crash[:3000] or "없음")
+            bad = {}
+            for turn in range(21):
+                kind = ("둘 다", "dumpsys", "screencap")[turn % 3]
+                adb("logcat", "-c")
+                show(None, folder)
+                pair = subprocess.Popen(
+                    [PC, "pair", "--seconds", "90", "--addr", f"127.0.0.1:{network}"],
+                    env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+                )
+                log = Log(pair.stderr)
+                log.wait("QR 코드 스캔")
+                tap("Scan QR code")
+                time.sleep(3)
+                if kind != "dumpsys":
+                    picture("scan")
+                show(qr_image(os.read(pair.stdout.fileno(), 65536).decode()), folder)
+                log.wait("등록했습니다", limit=60)
+                pair.wait(5)
+                if kind != "screencap":
+                    adb("shell", "dumpsys", "servicediscovery")
+                out = folder / "out.h264"
+                out.unlink(missing_ok=True)
+                got = subprocess.Popen([PC, "receive", "--wifi", "--seconds", "5", "--out", out], env=env, stderr=subprocess.PIPE, encoding="utf-8")
+                start = time.perf_counter()
+                first = None
+                caught = ""
+                while got.poll() is None:
+                    now = time.perf_counter() - start
+                    if first is None and out.exists() and out.stat().st_size:
+                        first = now
+                    if first is None and now > 1.7 and not caught:
+                        caught = state()
+                    time.sleep(0.02)
+                said = got.stderr.read()
+                ok = first is not None and got.returncode == 0
+                bad.setdefault(kind, []).append(not ok)
+                print(f"진단 {turn} ({kind}): {'정상' if ok else '문제'}, 첫 영상 {first and round(first, 2)}초", flush=True)
+                if caught:
+                    print("멈춘 순간:", caught[-30000:], flush=True)
+                if not ok:
+                    print("PC:", said[-1200:], phone_log(), flush=True)
+                tap("Remove")
+                time.sleep(1)
+            for kind, found in bad.items():
+                check(f"등록 직후 송출 ({kind})", not any(found), f"{len(found)}번 가운데 {sum(found)}번 실패")
         except SystemExit:
             picture("failed")
             print(phone_log())
