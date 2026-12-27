@@ -109,11 +109,12 @@ class CameraEngine(private val context: Context) : Camera {
     override fun setBitrate(bps: Int) = tuneEncoder(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bps)
 
     private fun tuneEncoder(key: String, value: Int) {
-        handler.post {
-            val codec = run?.codec ?: return@post
+        val work = Runnable {
+            val codec = run?.codec ?: return@Runnable
             println("Diag tune $key")
             runCatching { codec.setParameters(Bundle().apply { putInt(key, value) }) }
         }
+        if (android.util.Log.isLoggable("ClampFront", android.util.Log.DEBUG)) handler.postAtFrontOfQueue(work) else handler.post(work)
     }
 
     /** 폰 화면에 그릴 곳. null이면 돌아온 뒤에는 이전 화면을 쓰지 않음. */

@@ -128,9 +128,9 @@ def main() -> None:
                 seen = [t for t, w in cams if w == "cam"]
                 worst = max((b - a for a, b in zip(seen, seen[1:])), default=0)
                 print(f"진단 {text}, 카메라 간격 최대 {worst * 1000:.0f}ms", flush=True)
-                if gap > 1.2:
+                if True:
                     zero = time.time() - (time.perf_counter() - start)
-                    time.sleep(0.5)
+                    time.sleep(0.3)
                     for t, w in list(lines):
                         if zero - 0.4 < t < zero + gap + 0.3:
                             print(f"    {(t - zero) * 1000:6.0f} {w}", flush=True)

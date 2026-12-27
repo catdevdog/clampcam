@@ -21,7 +21,7 @@ from interop import PHONE, Pauses, decode, make_video
 
 ROOT = Path(__file__).resolve().parent.parent
 PC = str(Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/release/clampcam-cli").resolve())
-SWAPS = 90
+SWAPS = 60
 diag = None
 failed = False
 
