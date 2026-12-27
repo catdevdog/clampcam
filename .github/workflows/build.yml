@@ -87,6 +87,10 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
+          # 기본값은 build.gradle.kts도 봐서, 앱의 버전만 올려도 전부 새로 내려받음.
+          cache-dependency-path: |
+            android/gradle/libs.versions.toml
+            android/gradle/wrapper/gradle-wrapper.properties
       # 화면 시험이 쓰는 Android 라이브러리. Gradle 밖에서 받으며, Maven이 요청이 많다고 거절할 때가 있음.
       - uses: actions/cache@v6
         with:
