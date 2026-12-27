@@ -1,13 +1,14 @@
 //! 네트워크 연결이 등록한 폰만 믿는지 확인. 폰 쪽은 rustls 서버로 흉내 냄.
 
 use std::io;
-use std::net::{SocketAddr, TcpListener};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use clampcam_core::frame::{kind, read_frame, write_frame, Frame};
 use clampcam_core::identity::{Id, Identity, Phone, Store};
+use clampcam_core::link::{Links, Route, Ways};
 use clampcam_core::pair::PairingCode;
 use clampcam_core::session::*;
 use rcgen::{CertificateParams, KeyPair};
@@ -136,4 +137,33 @@ fn remembers_this_pc_and_its_phones() {
         assert_eq!(std::fs::metadata(dir.join("identity.json")).unwrap().permissions().mode() & 0o777, 0o600);
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 첫 접속에는 답하지 않는 폰. 폰이 바쁘거나 Wi-Fi가 잠깐 나쁠 때.
+#[test]
+fn retries_soon_after_an_unanswered_connection() {
+    let (real, id) = phone(plain_hello);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        let mut sockets = listener.incoming().map(Result::unwrap);
+        let _silent = sockets.next();
+        for pc in sockets {
+            let phone = TcpStream::connect(real).unwrap();
+            for (mut from, mut to) in [(pc.try_clone().unwrap(), phone.try_clone().unwrap()), (phone, pc)] {
+                thread::spawn(move || io::copy(&mut from, &mut to));
+            }
+        }
+    });
+
+    let dir = std::env::temp_dir().join(format!("clampcam-retry-{}", std::process::id()));
+    let store = Store::at(&dir);
+    store.remember(Phone { id, name: "폰".into(), addr: Some(addr) }).unwrap();
+    let links = Links::new(store, Arc::new(pc()), Ways { usb: false, ..Ways::default() }).unwrap();
+    let start = Instant::now();
+    let link = links.open(false, |_| {});
+    let took = start.elapsed();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(link.map_err(|e| e.to_string()).unwrap().route, Route::Wifi);
+    assert!(took < SECOND * 2, "{took:?}");
 }

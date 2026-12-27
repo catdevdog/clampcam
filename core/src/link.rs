@@ -28,6 +28,8 @@ const TAKEOVER_LIMIT: Duration = Duration::from_secs(3);
 const CABLE_INTERVAL: Duration = Duration::from_secs(2);
 /// 이보다 빨리 답하지 못하는 주소는 다음 차례에 다시 시도함.
 const NETWORK_TIMEOUT: Duration = Duration::from_millis(1500);
+/// 같은 주소에 다시 접속하기까지의 간격. 앞의 접속을 시작한 때부터 셈.
+const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 pub struct Link {
     pub session: Session,
@@ -230,7 +232,7 @@ impl Links {
         let tethered = tether::phones();
         // 폰이 닿지 않는 주소도 함께 알릴 수 있으므로, 모든 주소에 동시에 접속하고 먼저 된 것을 씀.
         let (tx, results) = channel();
-        // 접속하는 중이면 None, 끝났으면 끝난 시각.
+        // 접속하는 중이면 None, 끝났으면 다시 시도할 시각.
         let mut tried: HashMap<(Id, SocketAddr), Option<Instant>> = HashMap::new();
         let mut problem = None;
         loop {
@@ -241,19 +243,20 @@ impl Links {
                 for addr in tethered.iter().copied().chain(addrs) {
                     let key = (phone.id, addr);
                     // 앱을 막 연 폰일 수 있으므로 거부한 주소도 잠시 뒤에 다시 시도함.
-                    if tried.get(&key).is_some_and(|at| at.is_none_or(|at| at.elapsed() < Duration::from_secs(1))) {
+                    if tried.get(&key).is_some_and(|again| again.is_none_or(|again| Instant::now() < again)) {
                         continue;
                     }
                     tried.insert(key, None);
                     let (tx, pc, phone) = (tx.clone(), self.pc.clone(), phone.clone());
+                    let again = Instant::now() + RETRY_INTERVAL;
                     thread::spawn(move || {
                         let result = Session::connect(Path::Network(addr, phone.id), &pc, NETWORK_TIMEOUT);
-                        let _ = tx.send((phone, addr, result));
+                        let _ = tx.send((phone, addr, again, result));
                     });
                 }
             }
-            if let Ok((phone, addr, result)) = results.recv_timeout(Duration::from_millis(50)) {
-                tried.insert((phone.id, addr), Some(Instant::now()));
+            if let Ok((phone, addr, again, result)) = results.recv_timeout(Duration::from_millis(50)) {
+                tried.insert((phone.id, addr), Some(again));
                 match result {
                     Ok(session) => {
                         let name = session.phone.name.clone();

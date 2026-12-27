@@ -59,6 +59,10 @@ def tap(text: str) -> None:
     sys.exit(f"화면에 '{text}'이(가) 없음\n{screen()}")
 
 
+def phone_log() -> str:
+    return adb("logcat", "-d", "-s", "Clampcam", "AndroidRuntime", "NsdService", "MdnsAdvertiser")[-6000:]
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         folder = Path(tmp)
@@ -102,7 +106,8 @@ def main() -> None:
             picture("live")
             said = got.communicate()[1]
             frames, errors = decode(out)
-            check("Wi-Fi 수신", "Wi-Fi로 연결됨" in said and frames > 20, f"{frames}프레임")
+            ok = "Wi-Fi로 연결됨" in said and frames > 20
+            check("Wi-Fi 수신", ok, f"{frames}프레임" + ("" if ok else f"\n{said[-1000:]}{phone_log()}"))
             check("Wi-Fi 화면 깨짐", not errors, errors.strip()[:200] or "없음")
 
             # 에뮬레이터는 1초에 7장 정도만 만들므로 기준을 늦춤.
@@ -118,7 +123,7 @@ def main() -> None:
             check("앱 종료", not crash, crash[:3000] or "없음")
         except SystemExit:
             picture("failed")
-            print(adb("logcat", "-d", "-s", "Clampcam", "AndroidRuntime", "NsdService", "MdnsAdvertiser")[-6000:])
+            print(phone_log())
             raise
     sys.exit(wifi.failed)
 
