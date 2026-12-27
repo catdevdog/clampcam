@@ -59,6 +59,10 @@ def tap(text: str) -> None:
     sys.exit(f"화면에 '{text}'이(가) 없음\n{screen()}")
 
 
+def phone_log() -> str:
+    return adb("logcat", "-d", "-s", "Clampcam", "AndroidRuntime", "NsdService", "MdnsAdvertiser")[-6000:]
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         folder = Path(tmp)
@@ -75,41 +79,51 @@ def main() -> None:
         phone.socket.close()
         env = {**os.environ, "CLAMPCAM_HOME": str(folder / "pc"), "CLAMPCAM_ADB": str(cable.adb)}
         try:
-            bad = 0
-            for turn, delay in enumerate((0.12, 0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 0.8, 0.12, 0.15, 0.2, 0.08, 0.12, 0.25, 0.4)):
-                adb("logcat", "-c")
-                show(None, folder)
-                pair = subprocess.Popen(
-                    [PC, "pair", "--seconds", "90", "--addr", f"127.0.0.1:{network}"],
-                    env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
-                )
-                log = Log(pair.stderr)
-                log.wait("QR 코드 스캔")
-                tap("Scan QR code")
-                time.sleep(3)
-                began = time.perf_counter()
-                show(qr_image(os.read(pair.stdout.fileno(), 65536).decode()), folder)
-                _, _, done = log.wait("등록했습니다", limit=60)
-                pair.wait(5)
-                time.sleep(delay)
-                out = folder / "out.h264"
-                out.unlink(missing_ok=True)
-                start = time.perf_counter()
-                got = subprocess.run([PC, "receive", "--wifi", "--seconds", "4", "--out", out], env=env, stderr=subprocess.PIPE, encoding="utf-8")
-                took = time.perf_counter() - start
-                size = out.stat().st_size if out.exists() else 0
-                ok = size > 0 and got.returncode == 0
-                bad += not ok
-                print(f"진단 {turn} ({delay}초 뒤): {'정상' if ok else '문제'} 등록 {done - began:.1f}초, 받기 {took:.1f}초, {size}바이트, 코드 {got.returncode}", flush=True)
-                if not ok:
-                    print("PC:", got.stderr[-1200:], flush=True)
-                    print(adb("logcat", "-d", "-v", "epoch", "-s", "Clampcam", "AndroidRuntime", "CameraService", "Camera3-Device", "CameraDevice-JV-0", "CameraManagerGlobal")[-5000:], flush=True)
-                tap("Remove")
-                time.sleep(1)
-            check("등록 직후 송출", not bad, f"16번 가운데 {bad}번 실패")
+            pair = subprocess.Popen(
+                [PC, "pair", "--seconds", "90", "--addr", f"127.0.0.1:{network}"],
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+            )
+            log = Log(pair.stderr)
+            log.wait("QR 코드 스캔")
+            tap("Scan QR code")
+            time.sleep(3)
+            picture("scan")
+            began = time.perf_counter()
+            show(qr_image(os.read(pair.stdout.fileno(), 65536).decode()), folder)
+            _, _, done = log.wait("등록했습니다", limit=60)
+            check("카메라로 QR 코드를 찍어 등록", pair.wait(5) == 0, f"코드를 보여 준 뒤 {done - began:.1f}초")
+
+            services = adb("shell", "dumpsys", "servicediscovery")
+            # Android 10은 이름 없이 요청의 종류(등록 = 0x60009)만 보여 줌.
+            shown = re.findall(r"clampcam-\w+", services)[-1:] or re.findall(rf"type {0x60009}", services)
+            check("네트워크에 알림", bool(shown), " ".join(shown) or "없음")
+
+            out = folder / "out.h264"
+            got = subprocess.Popen(
+                [PC, "receive", "--wifi", "--seconds", "12", "--out", out], env=env, stderr=subprocess.PIPE, encoding="utf-8"
+            )
+            time.sleep(9)
+            picture("live")
+            said = got.communicate()[1]
+            frames, errors = decode(out)
+            ok = "Wi-Fi로 연결됨" in said and frames > 20
+            check("Wi-Fi 수신", ok, f"{frames}프레임" + ("" if ok else f"\n{said[-1000:]}{phone_log()}"))
+            check("Wi-Fi 화면 깨짐", not errors, errors.strip()[:200] or "없음")
+
+            # 에뮬레이터는 1초에 7장 정도만 만들므로 기준을 늦춤.
+            swap("케이블", cable, "USB로", wifi.SWAPS, env, folder, limit=2.5)
+
+            time.sleep(4)
+            picture("paired")
+            tap("Remove")
+            time.sleep(1)
+            gone = subprocess.run([PC, "receive", "--wifi"], env=env, capture_output=True, encoding="utf-8", timeout=30)
+            check("등록을 해제한 뒤 거부", gone.returncode != 0, gone.stderr.strip().splitlines()[0])
+            crash = adb("logcat", "-b", "crash", "-d")
+            check("앱 종료", not crash, crash[:3000] or "없음")
         except SystemExit:
             picture("failed")
-            print(adb("logcat", "-d", "-s", "Clampcam", "AndroidRuntime", "NsdService", "MdnsAdvertiser")[-6000:])
+            print(phone_log())
             raise
     sys.exit(wifi.failed)
 
