@@ -69,7 +69,7 @@ def pom_licenses(cache: Path, group: str, name: str, version: str) -> list[str]:
 
 
 def android() -> list[tuple[str, str, list[str]]]:
-    command = ["./gradlew", "-q", ":app:dependencies", "--configuration", "debugRuntimeClasspath"]
+    command = ["./gradlew", "-q", ":app:dependencies", "--configuration", "releaseRuntimeClasspath"]
     tree = subprocess.run(command, cwd=ROOT / "android", capture_output=True, encoding="utf-8", check=True).stdout
     cache = Path.home() / ".gradle/caches/modules-2/files-2.1"
     out = {}

@@ -95,6 +95,13 @@ python3 scripts/lens.py
 ## 배포
 
 - [자동 빌드](https://github.com/catdevdog/clampcam/actions/workflows/build.yml?query=branch%3Amain)가 `main`의 커밋마다 PC 앱과 폰 앱을 만듭니다. 릴리스에는 자동 시험을 통과한 이 파일을 그대로 씁니다.
+- 폰 앱은 항상 같은 키로 서명해야 기존 앱 위에 설치됩니다. 자동 빌드는 저장소의 Actions 비밀 값 `ANDROID_KEYSTORE`(키 저장소 파일을 base64로 바꾼 것)와 `ANDROID_KEYSTORE_PASSWORD`로 서명합니다. 등록되어 있지 않으면 임시 키로 서명하므로, 배포하기 전에 `apksigner`로 다시 서명해야 합니다.
+- 배포용 인증서의 SHA-256은 `efb94faa51a4a2781ebb3dfbc6e192e3bae4b524ae7911e4b5db3fa1c41ff61c`입니다. 릴리스에 올리기 전에 확인합니다.
+
+```
+apksigner verify --print-certs clampcam.apk
+```
+
 - 포함된 오픈소스 라이브러리의 고지 `THIRD-PARTY.txt`를 만들어 PC 묶음에 넣고 릴리스에도 따로 올립니다.
 
 ```

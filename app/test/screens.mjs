@@ -36,7 +36,7 @@ const lens = (id, more) => ({
   ev_min: -2, ev_max: 2, focus_lock: true, wb_lock: true, ...more,
 });
 const base = {
-  version: '0.3.0', camera: 'ready', phase: 'searching', link: null, usb: null, wifi: null, stream: null,
+  version: '0.4.0', camera: 'ready', phase: 'searching', link: null, usb: null, wifi: null, stream: null,
   on: true, since: null, phones: [], qr: null, download: 'idle',
   settings: { width: 1920, height: 1080, fps: 30, mbps: 8, auto: true, mirror: false, upside_down: false },
 };
@@ -372,7 +372,7 @@ const TESTS = {
     await s.page.getByRole('region', { name: '카메라 조작' }).waitFor();
   },
   async '로그 복사'(s) {
-    await s.page.evaluate(() => (window.answers.log = 'Clampcam 0.3.0'));
+    await s.page.evaluate(() => (window.answers.log = 'Clampcam 0.4.0'));
     await s.show(SCREENS.unknown);
     await s.page.getByRole('button', { name: '로그 복사' }).click();
     await s.page.getByText('복사했습니다', { exact: false }).waitFor();

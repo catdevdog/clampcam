@@ -92,12 +92,22 @@ jobs:
         with:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml') }}
-      - run: ./gradlew test lint :app:assembleDebug :app:assembleRelease :fakephone:installDist
+      # 저장소에 키가 없거나 다른 저장소에서 온 요청이면 임시 키로 서명함.
+      - name: 배포용 서명 키 준비
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          [ -n "$KEYSTORE" ] || exit 0
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/clampcam.keystore"
+          echo "CLAMPCAM_KEYSTORE=$RUNNER_TEMP/clampcam.keystore" >> "$GITHUB_ENV"
+      - run: ./gradlew test lint :app:assembleRelease :fakephone:installDist
         working-directory: android
+        env:
+          CLAMPCAM_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       - uses: actions/upload-artifact@v7
         with:
           name: clampcam-android
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
@@ -161,7 +171,7 @@ jobs:
           timeout 240 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' ||
             { tail -20 "$LOG"; exit 1; }
           sleep 10
-          adb install app-debug.apk
+          adb install app-release.apk
       - run: python3 scripts/wifi_device.py ./clampcam-cli view/view.yuv
       - run: python3 scripts/lens.py 60
       - uses: actions/upload-artifact@v7

@@ -6,6 +6,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+/** 배포용 서명 키. 없으면 이 컴퓨터의 디버그 키로 서명하며, 배포한 앱 위에 설치할 수 없음. */
+val keystore: String? = System.getenv("CLAMPCAM_KEYSTORE")
+
 android {
     namespace = "app.clampcam"
     compileSdk = 36
@@ -14,8 +17,8 @@ android {
         applicationId = "app.clampcam"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.4.0"
     }
 
     buildFeatures {
@@ -23,11 +26,23 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("CLAMPCAM_KEYSTORE_PASSWORD")
+                keyAlias = "clampcam"
+                keyPassword = storePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName(if (keystore != null) "release" else "debug")
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
