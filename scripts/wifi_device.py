@@ -76,7 +76,7 @@ def main() -> None:
         env = {**os.environ, "CLAMPCAM_HOME": str(folder / "pc"), "CLAMPCAM_ADB": str(cable.adb)}
         try:
             bad = 0
-            for turn in range(12):
+            for turn, delay in enumerate((0.12, 0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 0.8, 0.12, 0.15, 0.2, 0.08, 0.12, 0.25, 0.4)):
                 adb("logcat", "-c")
                 show(None, folder)
                 pair = subprocess.Popen(
@@ -86,11 +86,12 @@ def main() -> None:
                 log = Log(pair.stderr)
                 log.wait("QR 코드 스캔")
                 tap("Scan QR code")
-                time.sleep(2)
+                time.sleep(3)
                 began = time.perf_counter()
                 show(qr_image(os.read(pair.stdout.fileno(), 65536).decode()), folder)
                 _, _, done = log.wait("등록했습니다", limit=60)
                 pair.wait(5)
+                time.sleep(delay)
                 out = folder / "out.h264"
                 out.unlink(missing_ok=True)
                 start = time.perf_counter()
@@ -99,13 +100,13 @@ def main() -> None:
                 size = out.stat().st_size if out.exists() else 0
                 ok = size > 0 and got.returncode == 0
                 bad += not ok
-                print(f"진단 {turn}: {'정상' if ok else '문제'} 등록 {done - began:.1f}초, 받기 {took:.1f}초, {size}바이트, 코드 {got.returncode}", flush=True)
+                print(f"진단 {turn} ({delay}초 뒤): {'정상' if ok else '문제'} 등록 {done - began:.1f}초, 받기 {took:.1f}초, {size}바이트, 코드 {got.returncode}", flush=True)
                 if not ok:
                     print("PC:", got.stderr[-1200:], flush=True)
                     print(adb("logcat", "-d", "-v", "epoch", "-s", "Clampcam", "AndroidRuntime", "CameraService", "Camera3-Device", "CameraDevice-JV-0", "CameraManagerGlobal")[-5000:], flush=True)
                 tap("Remove")
                 time.sleep(1)
-            check("등록 직후 송출", not bad, f"12번 가운데 {bad}번 실패")
+            check("등록 직후 송출", not bad, f"16번 가운데 {bad}번 실패")
         except SystemExit:
             picture("failed")
             print(adb("logcat", "-d", "-s", "Clampcam", "AndroidRuntime", "NsdService", "MdnsAdvertiser")[-6000:])

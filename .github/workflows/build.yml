@@ -81,6 +81,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -105,6 +107,13 @@ jobs:
           name: android-reports
           path: android/*/build/reports
           retention-days: 7
+      - run: |
+          git checkout f339d12 -- android/app android/link
+          cd android && ./gradlew :app:assembleDebug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: diag-android
+          path: android/app/build/outputs/apk/debug/app-debug.apk
 
   device:
     name: 앱 시험 (Android ${{ matrix.version }})
@@ -113,19 +122,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { version: 10a, api: 29 }
-          - { version: 10b, api: 29 }
-          - { version: 10c, api: 29 }
-          - { version: 10d, api: 29 }
-          - { version: 16a, api: 36 }
-          - { version: 16b, api: 36 }
+          - { version: main-a, api: 29, apk: clampcam-android }
+          - { version: diag-a, api: 29, apk: diag-android }
+          - { version: main-b, api: 29, apk: clampcam-android }
+          - { version: diag-b, api: 29, apk: diag-android }
+          - { version: main-c, api: 29, apk: clampcam-android }
+          - { version: diag-c, api: 29, apk: diag-android }
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: clampcam-android
+          name: ${{ matrix.apk }}
       - uses: actions/download-artifact@v8
         with:
           name: clampcam-linux
