@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -106,6 +107,35 @@ def main() -> None:
             check("Wi-Fi 화면 깨짐", not errors, errors.strip()[:200] or "없음")
 
             # 에뮬레이터는 1초에 7장 정도만 만들므로 기준을 늦춤.
+            adb("logcat", "-G", "16M")
+            near = float(adb("shell", "echo $EPOCHREALTIME").strip() or 0)
+            print("폰 시계 차이", time.time() - near, flush=True)
+            lines = []
+            cat = subprocess.Popen(["adb", "logcat", "-v", "epoch", "-T", "1", "-s", "System.out"], stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
+
+            def read():
+                for line in cat.stdout:
+                    m = re.match(r"\s*(\d+\.\d+).*?Diag (.*)", line)
+                    if m:
+                        lines.append((float(m[1]), m[2]))
+
+            threading.Thread(target=read, daemon=True).start()
+            last = [0]
+
+            def diag(text, gap, start):
+                cams = lines[last[0]:]
+                last[0] = len(lines)
+                seen = [t for t, w in cams if w == "cam"]
+                worst = max((b - a for a, b in zip(seen, seen[1:])), default=0)
+                print(f"진단 {text}, 카메라 간격 최대 {worst * 1000:.0f}ms", flush=True)
+                if gap > 1.2:
+                    zero = time.time() - (time.perf_counter() - start)
+                    time.sleep(0.5)
+                    for t, w in list(lines):
+                        if zero - 0.4 < t < zero + gap + 0.3:
+                            print(f"    {(t - zero) * 1000:6.0f} {w}", flush=True)
+
+            wifi.diag = diag
             swap("케이블", cable, "USB로", wifi.SWAPS, env, folder, limit=2.5)
 
             time.sleep(4)

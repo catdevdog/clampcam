@@ -111,6 +111,7 @@ class CameraEngine(private val context: Context) : Camera {
     private fun tuneEncoder(key: String, value: Int) {
         handler.post {
             val codec = run?.codec ?: return@post
+            println("Diag tune $key")
             runCatching { codec.setParameters(Bundle().apply { putInt(key, value) }) }
         }
     }
@@ -331,6 +332,7 @@ class CameraEngine(private val context: Context) : Camera {
                             sink.config(ByteArray(info.size).also(buffer::get))
                         else -> {
                             val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                            println("Diag enc key=$key size=${info.size}")
                             sink.frame(info.presentationTimeUs, key, buffer)
                         }
                     }

@@ -43,12 +43,14 @@ class SendQueue(
         val overflow = lock.withLock {
             if (needKeyframe && !frame.isKeyframe) {
                 dropped++
+                println("Diag drop")
                 return
             }
             val full = video.size >= capacity
             if (full) {
                 dropped += video.size
                 video.clear()
+                println("Diag overflow inflight=${inFlight.size}")
             }
             needKeyframe = full && !frame.isKeyframe
             if (needKeyframe) dropped++ else video += frame
@@ -81,6 +83,7 @@ class SendQueue(
             if (inFlight.size < maxInFlight) {
                 video.removeFirstOrNull()?.let {
                     inFlight += it.u64()
+                    println("Diag send")
                     return it
                 }
             }

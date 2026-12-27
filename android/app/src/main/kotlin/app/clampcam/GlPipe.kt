@@ -93,7 +93,7 @@ class GlPipe(
         }
         surfaceTexture = SurfaceTexture(texture)
         surfaceTexture.setDefaultBufferSize(camera.width, camera.height)
-        surfaceTexture.setOnFrameAvailableListener({ onFrame() }, handler)
+        surfaceTexture.setOnFrameAvailableListener({ println("Diag cam"); onFrame() }, handler)
         input = Surface(surfaceTexture)
     }
 
