@@ -48,7 +48,7 @@
   oval('#d8a13e', 640, 720, 300, 250);
   oval('#2b211f', 640, 300, 150, 175);
   oval('#ebb592', 640, 340, 115, 145);
-  box('#2b211f', 700, 200, 60, 60);
+  oval('#2b211f', 640, 228, 126, 52);
   window.VideoDecoder = class {
     state = 'unconfigured';
     constructor({ output }) {
