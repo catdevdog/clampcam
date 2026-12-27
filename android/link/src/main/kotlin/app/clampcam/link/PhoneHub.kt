@@ -92,7 +92,6 @@ class PhoneHub(
     @Synchronized
     internal fun leave(session: PhoneSession) {
         members.removeAll { it.session === session }
-        println("Diag leave owner=${owner === session}")
         if (owner === session) {
             owner = null
             if (active != null && !timer.isShutdown) {
@@ -118,7 +117,6 @@ class PhoneHub(
         grace = null
         val before = active
         owner = session
-        println("Diag start same=${before != null && before.copy(bitrate = request.bitrate) == request}")
         active = request
         showLink()
         if (before != null && before.copy(bitrate = request.bitrate) == request) {

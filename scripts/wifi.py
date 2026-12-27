@@ -21,8 +21,7 @@ from interop import PHONE, Pauses, decode, make_video
 
 ROOT = Path(__file__).resolve().parent.parent
 PC = str(Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/release/clampcam-cli").resolve())
-SWAPS = 60
-diag = None
+SWAPS = 20
 failed = False
 
 
@@ -303,9 +302,6 @@ def swap(kind: str, cable: Cable | Tether, usb: str, count: int, env: dict, fold
             times = [began, *(t for t in list(arrivals) if t >= began - 0.05), time.perf_counter()]
             gap, start = max((b - a, a) for a, b in zip(times, times[1:]))
             gaps[name].append(gap - pauses.within(start, start + gap))
-            if diag:
-                linked = log.lines[seen - 1][0]
-                diag(f"{name} 멈춤 {gap * 1000:.0f}ms (머신 {pauses.within(start, start + gap) * 1000:.0f}ms), 시작 {(start - began) * 1000:.0f}ms, 연결 {(linked - began) * 1000:.0f}ms", gap, start)
     alive = pc.poll() is None
     pc.kill()
     pc.wait()

@@ -113,12 +113,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { version: 10newa, api: 29, front: DEBUG }
-          - { version: 10olda, api: 29, front: INFO }
-          - { version: 10newb, api: 29, front: DEBUG }
-          - { version: 10oldb, api: 29, front: INFO }
-          - { version: 10newc, api: 29, front: DEBUG }
-          - { version: 10oldc, api: 29, front: INFO }
+          - { version: 10a, api: 29 }
+          - { version: 10b, api: 29 }
+          - { version: 10c, api: 29 }
+          - { version: 10d, api: 29 }
+          - { version: 16a, api: 36 }
+          - { version: 16b, api: 36 }
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -159,7 +159,6 @@ jobs:
           timeout 240 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' ||
             { tail -20 "$LOG"; exit 1; }
           sleep 10
-          adb shell setprop log.tag.ClampFront ${{ matrix.front }}
           adb install app-debug.apk
       - run: python3 scripts/wifi_device.py ./clampcam-cli view/view.yuv
       - uses: actions/upload-artifact@v7
