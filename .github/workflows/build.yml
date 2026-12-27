@@ -100,14 +100,26 @@ jobs:
       - name: 배포용 서명 키 준비
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          [ -n "$KEYSTORE" ] || exit 0
-          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/clampcam.keystore"
+          [ -n "$KEYSTORE$PASSWORD" ] || { echo "::notice::배포용 키가 없어 임시 키로 서명함"; exit 0; }
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/clampcam.keystore" &&
+            keytool -list -keystore "$RUNNER_TEMP/clampcam.keystore" -storepass:env PASSWORD -alias clampcam > /dev/null ||
+            { echo "::error::비밀 값 ANDROID_KEYSTORE와 ANDROID_KEYSTORE_PASSWORD로 키를 열 수 없음"; exit 1; }
           echo "CLAMPCAM_KEYSTORE=$RUNNER_TEMP/clampcam.keystore" >> "$GITHUB_ENV"
       - run: ./gradlew test lint :app:assembleRelease :fakephone:installDist
         working-directory: android
         env:
           CLAMPCAM_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      # 다른 키로 서명한 앱은 이미 설치된 앱 위에 설치되지 않음.
+      - name: 배포용 서명 확인
+        if: env.CLAMPCAM_KEYSTORE
+        env:
+          CERTIFICATE: efb94faa51a4a2781ebb3dfbc6e192e3bae4b524ae7911e4b5db3fa1c41ff61c
+        run: |
+          tool=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$tool" verify --print-certs android/app/build/outputs/apk/release/app-release.apk | tee signer.txt
+          grep -q "SHA-256 digest: $CERTIFICATE" signer.txt || { echo "::error::배포용 키가 아닌 키로 서명됨"; exit 1; }
       - uses: actions/upload-artifact@v7
         with:
           name: clampcam-android
