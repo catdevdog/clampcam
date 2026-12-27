@@ -178,7 +178,9 @@ jobs:
         if: always()
         with:
           name: screens-${{ matrix.version }}
-          path: view/*.png
+          path: |
+            view/*.png
+            view/phone.txt
           retention-days: 7
 
   interop:

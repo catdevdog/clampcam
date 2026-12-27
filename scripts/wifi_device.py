@@ -67,6 +67,8 @@ def tap(text: str) -> None:
 
 
 def phone_log() -> str:
+    """연결에 관한 기록만 돌려주고, 전체 기록은 그림 옆에 저장."""
+    VIEW.with_name("phone.txt").write_text(adb("logcat", "-b", "all", "-d", "-v", "threadtime"), encoding="utf-8")
     return adb("logcat", "-d", "-s", "Clampcam", "AndroidRuntime", "NsdService", "MdnsAdvertiser")[-6000:]
 
 
