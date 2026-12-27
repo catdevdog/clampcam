@@ -125,10 +125,13 @@ PC → 폰
 | `t` | 필드 |
 |---|---|
 | `state` | `streaming`, `lens`, `width`, `height`, `fps`, `zoom`, `ev`, `focus_lock`, `wb_lock`, `torch`, `reason`(선택) |
+| `battery` | `level`(0~100), `charging`(다 충전되어 꽂혀 있을 때도 `true`) |
 
 - 폰은 기기 방향과 관계없이 바로 선 가로 영상을 보냄. PC는 회전 정보를 받지 않음
 - 폰에서 줌을 바꾸면 폰이 `state`를 보냄. PC가 `set`으로 바꾼 값은 다시 보내지 않음
 - 카메라를 새로 열면(렌즈나 크기 변경) 줌, 고정, 플래시는 기본값으로 돌아가고 노출은 유지됨. 바뀐 값은 `state`로 알림
+- `battery`는 HELLO 직후와 값이 바뀔 때 보냄. 송출하지 않는 연결에도 보냄. 0.3.0까지의 폰은 보내지 않음
+- 받는 쪽은 모르는 `t`를 무시
 - `reason`: `camera_in_use`, `camera_error`, `permission`, `stopped_on_phone`
 
 ## 폰의 송신 규칙

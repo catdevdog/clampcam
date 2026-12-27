@@ -13,7 +13,7 @@ use clampcam_vcam::install::{self, State};
 use clampcam_vcam::shared::Owner;
 use windows_core::HRESULT;
 
-use crate::{explain, open, passed, print_link, print_state, Options, Result};
+use crate::{explain, open, passed, print_battery, print_link, print_state, Options, Result};
 
 const ACCESS_DENIED: HRESULT = HRESULT(0x8007_0005_u32 as i32);
 const ALREADY_EXISTS: HRESULT = HRESULT(0x8007_00B7_u32 as i32);
@@ -123,6 +123,7 @@ fn show(links: &Links, link: Link, remote: &Remote, deadline: Option<Instant>, d
         match event {
             Event::Linked(link) => print_link(link),
             Event::State(state) => print_state(state),
+            Event::Battery(battery) => print_battery(battery),
             Event::Data { bytes, .. } => decoder.decode(bytes, |w, h, nv12| display.frame(w, h, nv12))?,
             Event::Lost => display.lost(),
             Event::Tick(_) => {}

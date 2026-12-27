@@ -61,6 +61,7 @@ class PhoneHub(
     @Volatile
     private var config: ByteArray? = null
     private var last = Event.State(streaming = false, lens = "")
+    private var battery: Event.Battery? = null
 
     // 카메라를 멈출 때 영상 스레드가 끝나기를 기다릴 수 있어, config와 frame에서는 잠그지 않음.
     private val relay = object : VideoSink {
@@ -85,6 +86,7 @@ class PhoneHub(
         if (pcId != null && pcId != id) return false
         pcId = id
         members += Member(session, info)
+        battery?.let(session::battery)
         showLink()
         return true
     }
@@ -187,6 +189,14 @@ class PhoneHub(
     fun setZoomFromPhone(zoom: Float) {
         camera.set(Command.Set(zoom = zoom))
         show(last.copy(zoom = zoom))
+    }
+
+    /** 폰의 배터리 상태를 연결된 PC에 알림. 같은 값은 다시 보내지 않음. */
+    @Synchronized
+    fun setBattery(now: Event.Battery) {
+        if (now == battery) return
+        battery = now
+        members.forEach { it.session.battery(now) }
     }
 
     /** 등록을 해제한 PC의 연결을 모두 끊음. */

@@ -196,6 +196,23 @@ class PhoneHubTest {
     }
 
     @Test
+    fun everyConnectionLearnsTheBatteryOnceAndWhenItChanges() {
+        fun Pc.battery(): Event = LinkJson.decodeFromString(Event.serializer(), read().payload.decodeToString())
+        val first = Event.Battery(80, charging = false)
+        val second = Event.Battery(80, charging = true)
+        hub.setBattery(first)
+        val usb = Pc("a", Route.USB)
+        assertEquals(Kind.HELLO, usb.read().kind)
+        assertEquals(first, usb.battery())
+        val wifi = Pc("a", Route.WIFI)
+        assertEquals(Kind.HELLO, wifi.read().kind)
+        assertEquals(first, wifi.battery())
+        hub.setBattery(first)
+        hub.setBattery(second)
+        assertEquals(listOf<Event>(second, second), listOf(usb.battery(), wifi.battery()))
+    }
+
+    @Test
     fun removingAPcClosesItsConnection() {
         val pc = Pc("a", Route.WIFI)
         assertEquals(Kind.HELLO, pc.read().kind)

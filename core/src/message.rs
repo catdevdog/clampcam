@@ -106,11 +106,20 @@ pub struct State {
     pub reason: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Battery {
+    /// 0~100.
+    pub level: u8,
+    /// 다 충전되어 꽂혀 있을 때도 `true`.
+    pub charging: bool,
+}
+
 /// 폰 → PC
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Event {
     State(State),
+    Battery(Battery),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

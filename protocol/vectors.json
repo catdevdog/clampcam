@@ -18,6 +18,7 @@
     {"name": "set partial", "as": "command", "json": {"t": "set", "zoom": 1.5, "torch": false}},
     {"name": "state", "as": "event", "json": {"t": "state", "streaming": true, "lens": "back", "width": 1920, "height": 1080, "fps": 30, "zoom": 1.0, "ev": -0.5, "focus_lock": true, "wb_lock": false, "torch": false}},
     {"name": "state with reason", "as": "event", "json": {"t": "state", "streaming": false, "lens": "back", "width": 0, "height": 0, "fps": 0, "zoom": 1.0, "ev": 0.0, "focus_lock": false, "wb_lock": false, "torch": false, "reason": "camera_in_use"}},
+    {"name": "battery", "as": "event", "json": {"t": "battery", "level": 82, "charging": true}},
     {"name": "error", "as": "error", "json": {"code": "version", "message": "protocol 2 required"}}
   ],
   "pairing": {"pc_id": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "phone_id": "6465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80818283", "token": "c8c9cacbcccdcecfd0d1d2d3d4d5d6d7", "qr": "clampcam:1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh_IycrLzM3Oz9DR0tPU1dbX", "hint": "096591b4d4e500a0", "proof": "0a2a681d30b986673165ea7fe272a28fc69f249da3b8f865070539890b9f8561"}

@@ -47,7 +47,7 @@ const streaming = {
   zoom: 1, ev: 0, focus_lock: false, wb_lock: false, torch: false,
 };
 const link = {
-  phone: 'Galaxy S24', route: 'cable', internet: false, state: streaming,
+  phone: 'Galaxy S24', route: 'cable', internet: false, state: streaming, battery: { level: 82, charging: true },
   lenses: [lens('back'), lens('front', { torch: false, focus_lock: false, max_fps: 30 })],
 };
 const linked = { ...base, phase: 'linked', link };
@@ -84,11 +84,11 @@ const SCREENS = {
   'camera-in-use': { ...base, stream: issue('camera_in_use') },
   'unknown': { ...base, usb: issue('adb_failed', { detail: "adb: error: cannot connect to daemon" }) },
   'live': live(),
-  'live-wifi-front': { ...live(), link: { ...link, route: 'wifi', state: { ...streaming, lens: 'front', zoom: 2.4, ev: -0.6, wb_lock: true } } },
+  'live-wifi-front': { ...live(), link: { ...link, route: 'wifi', battery: { level: 9, charging: false }, state: { ...streaming, lens: 'front', zoom: 2.4, ev: -0.6, wb_lock: true } } },
   'live-tether': { ...live(), link: { ...link, route: 'tether', internet: true } },
   'preview': { ...linked, on: false },
   'preview-no-camera': { ...linked, camera: 'unsupported' },
-  'opening': { ...linked, link: { ...link, state: null } },
+  'opening': { ...linked, link: { ...link, state: null, battery: null } },
   'lost': { ...live(), phase: 'lost' },
   'stopped': { ...linked, phase: 'stopped' },
   'settings': { ...linked, ...known, settings: { ...base.settings, fps: 60 }, link: { ...link, state: { ...streaming, lens: 'front' } } },
@@ -272,6 +272,22 @@ const TESTS = {
     assert.deepEqual(await s.calls('adjust'), [{ set: { focus_lock: true } }, { set: { torch: true } }]);
     assert.deepEqual(await s.calls('switch'), [{ on: false }]);
   },
+  async '배터리 잔량과 충전 여부'(s) {
+    const show = (battery) => s.show({ ...linked, link: { ...link, battery } });
+    const shown = s.page.getByRole('img', { name: /배터리/ });
+    await show({ level: 100, charging: true });
+    await s.page.getByRole('img', { name: '배터리 100%, 충전 중' }).waitFor();
+    await show({ level: 7, charging: false });
+    await s.page.getByRole('img', { name: '배터리 7%', exact: true }).waitFor();
+    assert.equal((await shown.textContent()).trim(), '7%');
+    // 끊긴 동안에는 지금 값을 모름.
+    await s.show({ ...linked, phase: 'lost' });
+    await shown.waitFor({ state: 'detached' });
+    // 알려 주지 않는 예전 폰 앱.
+    await show(null);
+    await s.page.getByText('USB로 연결됨').waitFor();
+    assert.equal(await shown.count(), 0);
+  },
   async '폰이 못 하는 조작은 보이지 않음'(s) {
     await s.show(SCREENS['live-wifi-front']);
     await s.page.getByRole('button', { name: '색감 고정' }).waitFor();
@@ -331,7 +347,8 @@ const TESTS = {
     await s.show(live());
     await s.page.evaluate(() => window.push('watch', { t: 'closing' }));
     await s.page.keyboard.press('Escape');
-    await s.page.getByRole('dialog').waitFor({ state: 'detached' });
+    // 창이 사라진 뒤에 닫힘 이벤트가 따로 옴.
+    await s.page.waitForFunction(() => window.calls.some((c) => c.command === 'closing'));
     await s.page.evaluate(() => window.push('watch', { t: 'closing' }));
     await s.page.getByRole('button', { name: '끝내기' }).click();
     assert.deepEqual(await s.calls('closing'), [{ quit: false }, { quit: true }]);

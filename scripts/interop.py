@@ -122,6 +122,7 @@ def main() -> None:
             check("정상 회선, 프레임 수", abs(frames - SECONDS * 30) <= 5, f"{frames}/{SECONDS * 30}")
             check("정상 회선, 화면 깨짐", not errors, errors.strip()[:200] or "없음")
             check("정상 회선, 전송 지연 p95", worst <= 20 + pause, f"{worst}ms, 시험 머신 정지 {pause}ms")
+            check("폰 배터리", any("배터리 76%" in l for l in log), "76%")
             print("     ", summary())
 
             log = receive(port, out, 3.0)

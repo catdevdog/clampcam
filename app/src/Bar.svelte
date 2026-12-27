@@ -14,6 +14,8 @@
   });
 
   const video = $derived(view.phase === 'linked' ? (view.link?.state ?? null) : null);
+  const battery = $derived(view.link?.battery ?? null);
+  const batteryText = $derived(battery && t.battery(battery.level, battery.charging));
   const live = $derived(view.since !== null && view.phase === 'linked');
   const status = $derived.by(() => {
     if (view.phase === 'stopped') return t.stopped;
@@ -50,6 +52,12 @@
             {view.link.route === 'tether' ? t.over_tether : t.over_usb}
           {/if}
         </span>
+        {#if battery}
+          <span class="battery" role="img" aria-label={batteryText} title={batteryText}>
+            <svg width="24" height="18" viewBox="0 0 24 18" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="1" y="3.5" width="19" height="11" rx="2.5" /><path d="M22.6 7v4" />{#if battery.charging}<path d="M11.8 5.2 7.6 9.7h2.6l-1 3.1 4.2-4.5h-2.6z" fill="currentColor" stroke="none" />{:else}<rect x="3.4" y="5.9" width={(14.2 * battery.level) / 100} height="6.2" fill="currentColor" stroke="none" />{/if}</svg>
+            {battery.level}%
+          </span>
+        {/if}
       {/if}
       {#if video}
         <span class="soft">{video.width}×{video.height}, {video.fps}fps</span>
@@ -99,7 +107,8 @@
   strong {
     font-weight: 600;
   }
-  .path {
+  .path,
+  .battery {
     display: flex;
     align-items: center;
     gap: 8px;

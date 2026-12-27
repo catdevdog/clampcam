@@ -56,8 +56,11 @@ class PhoneSession(
 
     internal fun state(state: Event.State) {
         if (!state.streaming) queue.clearVideo()
-        queue.control(jsonFrame(Kind.CONTROL, LinkJson.encodeToString(Event.serializer(), state)))
+        send(state)
     }
+
+    /** HELLO보다 먼저 불려도 그 뒤에 나감. */
+    internal fun battery(battery: Event.Battery) = send(battery)
 
     internal fun config(bytes: ByteArray) = queue.config(bytes)
 
@@ -130,6 +133,9 @@ class PhoneSession(
         hub.requestKeyframe(this)
         bitrate?.onOverflow(clockUs())?.let { hub.setBitrate(this, it) }
     }
+
+    private fun send(event: Event) =
+        queue.control(jsonFrame(Kind.CONTROL, LinkJson.encodeToString(Event.serializer(), event)))
 
     private fun jsonFrame(kind: Int, json: String) = Frame(kind, json.encodeToByteArray())
 }

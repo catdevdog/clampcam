@@ -74,8 +74,7 @@ class Phone:
                     if kind == VIDEO:
                         self.frames += 1
                         self.keyframes += flags & KEYFRAME
-                    elif kind == CONTROL:
-                        state = json.loads(body)
+                    elif kind == CONTROL and (state := json.loads(body))["t"] == "state":
                         self.lens = state["lens"] if state["streaming"] else None
                         self.reason, self.keyframes, self.frames = state.get("reason"), 0, 0
                     self.changed.notify_all()

@@ -99,6 +99,15 @@ sealed interface Event {
         val torch: Boolean = false,
         val reason: String? = null,
     ) : Event
+
+    @Serializable
+    @SerialName("battery")
+    data class Battery(
+        /** 0~100. */
+        val level: Int,
+        /** 다 충전되어 꽂혀 있을 때도 true. */
+        val charging: Boolean,
+    ) : Event
 }
 
 object StopReason {

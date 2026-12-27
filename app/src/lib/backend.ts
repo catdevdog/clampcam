@@ -59,6 +59,8 @@ export type View = {
     internet: boolean;
     lenses: Lens[];
     state: Streaming | null;
+    /** 예전 폰 앱은 알려 주지 않음. */
+    battery: { level: number; charging: boolean } | null;
   } | null;
   usb: Issue | null;
   wifi: Issue | null;

@@ -445,7 +445,7 @@ impl Engine {
 
     fn show(&self, link: Link) -> Result<End, Fault> {
         let mut feed = Feed::default();
-        let mut linked = None;
+        let mut linked: Option<Linked> = None;
         let mut ticks = 0u32;
         self.preview.reset();
         receive(&self.links, link, &self.remote, |event| {
@@ -468,6 +468,8 @@ impl Engine {
                         },
                         lenses: phone.lenses.clone(),
                         state: None,
+                        // 길만 바뀌고 폰은 같음.
+                        battery: linked.as_ref().and_then(|l| l.battery),
                     };
                     self.update(|v| {
                         (v.phase, v.usb, v.wifi) = (Phase::Linked, None, None);
@@ -483,6 +485,16 @@ impl Engine {
                     self.log.add(&describe(state));
                     let link = linked.clone().map(|l| Linked { state: Some(state.clone()), ..l });
                     self.update(|v| (v.phase, v.link, v.stream) = (Phase::Linked, link, None));
+                }
+                Event::Battery(battery) => {
+                    if let Some(link) = &mut linked {
+                        link.battery = Some(battery);
+                    }
+                    self.update(|v| {
+                        if let Some(link) = &mut v.link {
+                            link.battery = Some(battery);
+                        }
+                    });
                 }
                 Event::Data { bytes, kind } => {
                     self.preview.data(kind, bytes);

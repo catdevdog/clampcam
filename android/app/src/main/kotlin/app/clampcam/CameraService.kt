@@ -5,12 +5,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -24,6 +27,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import app.clampcam.link.Event
 import app.clampcam.link.Lens
 import app.clampcam.link.LinkInfo
@@ -76,6 +80,13 @@ class CameraService : Service() {
     @Volatile
     private var closing = false
 
+    private val batteryReceiver = object : BroadcastReceiver() {
+        // 온도나 전압만 바뀌어도 불림. 같은 값은 hub가 거름.
+        override fun onReceive(context: Context, intent: Intent) {
+            readBattery(intent)?.let(hub::setBattery)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -101,6 +112,10 @@ class CameraService : Service() {
         } catch (e: SecurityException) {
             return giveUp(e)
         }
+        // 등록하면 지금 값을 바로 받음.
+        ContextCompat.registerReceiver(
+            this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         running = this
         state = LinkState(lenses = engine.lenses.map { it.lens })
         thread(name = "clampcam-listen") {
@@ -139,6 +154,8 @@ class CameraService : Service() {
             closing = true
             wifiLink?.close()
         }
+        // 시작하지 못하고 끝나면 등록하기 전임.
+        if (running === this) unregisterReceiver(batteryReceiver)
         running = null
         if (::hub.isInitialized) hub.close()
         // close만으로는 기다리는 accept가 끝나지 않음.
@@ -336,6 +353,15 @@ class CameraService : Service() {
             running?.stopIfUnused()
         }
     }
+}
+
+private fun readBattery(intent: Intent): Event.Battery? {
+    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+    if (level < 0 || scale <= 0) return null
+    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+    val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+    return Event.Battery((level * 100 / scale).coerceAtMost(100), charging)
 }
 
 private fun LocalSocket.disconnect() {

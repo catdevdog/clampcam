@@ -42,6 +42,13 @@ def picture(name: str) -> None:
         subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=f)
 
 
+def battery(level: int, charging: bool) -> None:
+    """폰이 배터리를 이 값으로 알게 함."""
+    adb("shell", "dumpsys", "battery", "set", "level", str(level))
+    # BatteryManager의 CHARGING과 DISCHARGING.
+    adb("shell", "dumpsys", "battery", "set", "status", "2" if charging else "3")
+
+
 def screen() -> str:
     return adb("exec-out", "uiautomator", "dump", "/dev/tty")
 
@@ -98,16 +105,24 @@ def main() -> None:
             shown = re.findall(r"clampcam-\w+", services)[-1:] or re.findall(rf"type {0x60009}", services)
             check("네트워크에 알림", bool(shown), " ".join(shown) or "없음")
 
+            battery(37, charging=False)
             out = folder / "out.h264"
             got = subprocess.Popen(
                 [PC, "receive", "--wifi", "--seconds", "12", "--out", out], env=env, stderr=subprocess.PIPE, encoding="utf-8"
             )
-            time.sleep(9)
+            time.sleep(4)
+            battery(36, charging=True)
+            time.sleep(5)
             picture("live")
             said = got.communicate()[1]
             frames, errors = decode(out)
             ok = "Wi-Fi로 연결됨" in said and frames > 20
             check("Wi-Fi 수신", ok, f"{frames}프레임" + ("" if ok else f"\n{said[-1000:]}{phone_log()}"))
+            levels = re.findall(r"폰 배터리 (.+)", said)
+            # 최근 Android는 바뀐 값을 늦게 알려 줘, 바꾸기 전의 값이 먼저 올 수 있음.
+            ok = "37%" in levels and levels[-1] == "36%, 충전 중"
+            check("폰 배터리", ok, " → ".join(levels) or "없음")
+            adb("shell", "dumpsys", "battery", "reset")
             check("Wi-Fi 화면 깨짐", not errors, errors.strip()[:200] or "없음")
 
             # 에뮬레이터는 1초에 7장 정도만 만들므로 기준을 늦춤.

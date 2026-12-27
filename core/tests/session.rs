@@ -86,6 +86,7 @@ fn streams_video_and_measures_latency() {
         assert!(matches!(serde_json::from_slice(&start.payload).unwrap(), Command::Start(_)));
         say(&mut s, kind::CONTROL, r#"{"t":"new_thing"}"#);
         write_frame(&mut s, &Frame::new(99, vec![1, 2, 3])).unwrap();
+        say(&mut s, kind::CONTROL, r#"{"t":"battery","level":82,"charging":true}"#);
         // 40ms 전에 찍은 프레임.
         let captured = now() - 40_000;
         write_frame(&mut s, &video(captured, FLAG_KEYFRAME)).unwrap();
@@ -97,6 +98,8 @@ fn streams_video_and_measures_latency() {
     let start = Start { lens: "back".into(), width: 1280, height: 720, fps: 30, bitrate: 1 };
     session.send(&Command::Start(start)).unwrap();
 
+    let battery = Battery { level: 82, charging: true };
+    assert_eq!(session.next(Duration::from_secs(1)), Some(SessionEvent::Battery(battery)));
     let SessionEvent::Video(v) = session.next(Duration::from_secs(1)).unwrap() else { panic!() };
     assert!(v.keyframe);
     assert_eq!(v.data, [0, 0, 0, 1, 0x65]);

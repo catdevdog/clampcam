@@ -33,6 +33,7 @@ import kotlin.concurrent.thread
  * - `stop`, `lens`: 폰에서 중지하거나 렌즈를 바꿈
  * - `scan <그림.pgm>`: QR 코드를 카메라로 비춤. 이때부터 네트워크 접속을 받음
  * - `forget`: 등록한 PC를 모두 지움
+ * - `battery <잔량>`: 배터리가 바뀌고 충전을 시작함. 처음에는 76%이고 충전하지 않음
  */
 fun main(args: Array<String>) {
     val back = Lens("back", "back", 0.5f, 10f, listOf(listOf(1920, 1080)), 30, true, -2f, 2f, focusLock = true, wbLock = true)
@@ -49,16 +50,19 @@ fun main(args: Array<String>) {
         override fun onState(state: Event.State) = println(state)
     }
     val hub = PhoneHub(camera, listener)
+    hub.setBattery(Event.Battery(76, charging = false))
     val wifi = Wifi(identity, hub, hello)
     ServerSocket(args[1].toInt(), 8, InetAddress.getLoopbackAddress()).use { server ->
         println("대기 중: ${server.localPort}")
         thread(isDaemon = true) {
             for (line in generateSequence(::readLine)) {
-                when (line) {
+                val (command, value) = line.split(" ", limit = 2) + ""
+                when (command) {
                     "stop" -> hub.stopFromPhone()
                     "lens" -> hub.switchLens(if (camera.lens == back.id) front else back)
                     "forget" -> wifi.forget()
-                    else -> if (line.startsWith("scan ")) wifi.scan(File(line.removePrefix("scan ")))
+                    "scan" -> wifi.scan(File(value))
+                    "battery" -> hub.setBattery(Event.Battery(value.toInt(), charging = true))
                 }
             }
         }

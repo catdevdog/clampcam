@@ -190,10 +190,16 @@ def use(app: App, phone: Process, cable: Cable, capture_exe: str, tmp: Path) -> 
     check("미리보기 재생", reds[0][0] > reds[0][2] + 80 and reds[1][1] > 120, f"색 {reds}")
     app.shot("3-live-wifi")
 
+    battery = page.locator(".battery")
+    expect(battery).to_have_text("76%")
     began = time.monotonic()
     cable.plug()
     app.path("usb")
     check("송출 중 케이블로 전환", True, f"{time.monotonic() - began:.1f}초")
+    expect(battery).to_have_text("76%", timeout=1)
+    tell("battery 75")
+    expect(battery).to_have_text("75%")
+    check("폰 배터리 표시", True, battery.get_attribute("aria-label"))
 
     # 다른 앱이 카메라를 쓰는 동안 눌러 봄
     capture = Capture(capture_exe, (1920, 1080), 30, 13, tmp)

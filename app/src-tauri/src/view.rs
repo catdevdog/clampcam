@@ -3,7 +3,7 @@
 use clampcam_core::adb::{Device, Problem};
 use clampcam_core::identity::Id;
 use clampcam_core::link::Route;
-use clampcam_core::message::{Lens, State};
+use clampcam_core::message::{Battery, Lens, State};
 use clampcam_core::session::ConnectError;
 use clampcam_core::trouble::Trouble;
 use serde::{Deserialize, Serialize};
@@ -72,6 +72,8 @@ pub struct Linked {
     pub lenses: Vec<Lens>,
     /// 폰이 카메라를 열기 전에는 없음.
     pub state: Option<State>,
+    /// 폰이 알려 주기 전에는 없음. 예전 폰 앱은 알려 주지 않음.
+    pub battery: Option<Battery>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

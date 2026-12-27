@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use clampcam_core::adb::{Adb, DeviceState, Problem};
 use clampcam_core::identity::Store;
 use clampcam_core::link::{this_pc, Link, Links, Route, Ways};
-use clampcam_core::message::{Start, State};
+use clampcam_core::message::{Battery, Start, State};
 use clampcam_core::pair::parse_addr;
 use clampcam_core::receive::{receive, End, Event, Remote};
 use clampcam_core::session::Session;
@@ -260,6 +260,7 @@ fn show(o: &Options, view: bool) -> Result<()> {
         match (event, &mut out) {
             (Event::Linked(link), _) => print_link(link),
             (Event::State(state), _) => print_state(state),
+            (Event::Battery(battery), _) => print_battery(battery),
             (Event::Data { bytes, .. }, Some(out)) => match out.write_all(bytes).and_then(|()| out.flush()) {
                 // 재생 창을 닫은 경우.
                 Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(false),
@@ -303,6 +304,10 @@ fn print_link(link: &Link) {
 
 fn print_state(s: &State) {
     eprintln!("송출 중: {}×{}, {}fps", s.width, s.height, s.fps);
+}
+
+fn print_battery(b: Battery) {
+    eprintln!("폰 배터리 {}%{}", b.level, if b.charging { ", 충전 중" } else { "" });
 }
 
 fn print_summary(session: &Session) {

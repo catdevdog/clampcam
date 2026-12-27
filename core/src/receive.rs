@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::link::{CableWatch, Link, Links};
-use crate::message::{Command, Set, Start, State};
+use crate::message::{Battery, Command, Set, Start, State};
 use crate::session::{CloseReason, Sender, Session, SessionEvent};
 use crate::trouble::Trouble;
 
@@ -12,6 +12,8 @@ pub enum Event<'a> {
     /// 연결됐거나 다른 길로 넘어감.
     Linked(&'a Link),
     State(&'a State),
+    /// 연결한 직후와 바뀔 때. 예전 폰 앱은 보내지 않음.
+    Battery(Battery),
     /// H.264. SPS와 PPS이거나 한 프레임.
     Data { bytes: &'a [u8], kind: Data },
     /// 1초마다.
@@ -150,6 +152,10 @@ fn run<E: From<Trouble>>(
                     remote.start_on(&link.session)?;
                     cable = links.watch_cable(&link);
                 }
+                Some(SessionEvent::Battery(b)) => {
+                    next = Some(found);
+                    go_on = sink(Event::Battery(b))?;
+                }
                 _ => next = Some(found),
             }
         }
@@ -160,6 +166,7 @@ fn run<E: From<Trouble>>(
                 sink(Event::Data { bytes: &v.data, kind })?
             }
             Some(SessionEvent::VideoConfig(c)) => sink(Event::Data { bytes: &c, kind: Data::Config })?,
+            Some(SessionEvent::Battery(b)) => sink(Event::Battery(b))?,
             Some(SessionEvent::State(s)) => match (s.streaming, &s.reason) {
                 (true, _) => {
                     // 폰에서 렌즈를 바꿨으면 다시 연결할 때도 그 렌즈를 씀.

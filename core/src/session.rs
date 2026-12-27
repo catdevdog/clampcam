@@ -13,7 +13,7 @@ use rustls::{CertificateError, Error as TlsError};
 
 use crate::frame::{kind, read_frame, split_u64, write_frame, Frame, FrameError};
 use crate::identity::{Id, Identity, Phone};
-use crate::message::{Command, ErrorMessage, Event, PcHello, PhoneHello, State};
+use crate::message::{Battery, Command, ErrorMessage, Event, PcHello, PhoneHello, State};
 use crate::pair::PairingCode;
 use crate::stats::{ClockOffset, Summary, VideoStats};
 use crate::stream::{tls_error, Stream};
@@ -75,6 +75,7 @@ pub struct VideoPacket {
 #[derive(Debug, PartialEq)]
 pub enum SessionEvent {
     State(State),
+    Battery(Battery),
     /// SPS와 PPS.
     VideoConfig(Vec<u8>),
     Video(VideoPacket),
@@ -407,6 +408,7 @@ fn handle(frame: Frame, shared: &Shared) -> Result<Option<SessionEvent>, CloseRe
         // 새 버전 폰이 모르는 메시지를 보내도 연결을 유지.
         kind::CONTROL => Ok(match serde_json::from_slice(&frame.payload) {
             Ok(Event::State(s)) => Some(SessionEvent::State(s)),
+            Ok(Event::Battery(b)) => Some(SessionEvent::Battery(b)),
             Err(_) => None,
         }),
         kind::ERROR => Err(match serde_json::from_slice(&frame.payload) {
