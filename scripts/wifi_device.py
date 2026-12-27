@@ -100,9 +100,18 @@ def main() -> None:
         env = {**os.environ, "CLAMPCAM_HOME": str(folder / "pc"), "CLAMPCAM_ADB": str(cable.adb)}
         try:
             bad = {}
-            for turn in range(21):
-                kind = ("둘 다", "dumpsys", "screencap")[turn % 3]
+            swaps = os.environ["KIND"] == "swap"
+            for turn in range(1 if swaps else 16):
+                kind = "둘 다"
                 adb("logcat", "-c")
+                if turn:
+                    adb("shell", "am", "force-stop", APP)
+                    adb("shell", "pm", "clear", APP)
+                    (folder / "pc/phones.json").unlink(missing_ok=True)
+                    for permission in ("CAMERA", "POST_NOTIFICATIONS"):
+                        adb("shell", "pm", "grant", APP, f"android.permission.{permission}")
+                    open_app()
+                    time.sleep(1)
                 show(None, folder)
                 pair = subprocess.Popen(
                     [PC, "pair", "--seconds", "90", "--addr", f"127.0.0.1:{network}"],
@@ -140,8 +149,10 @@ def main() -> None:
                     print("멈춘 순간:", caught[-30000:], flush=True)
                 if not ok:
                     print("PC:", said[-1200:], phone_log(), flush=True)
-                tap("Remove")
-                time.sleep(1)
+                if not swaps:
+                    continue
+                wifi.state = state
+                swap("케이블", cable, "USB로", 100, env, folder, limit=2.5)
             for kind, found in bad.items():
                 check(f"등록 직후 송출 ({kind})", not any(found), f"{len(found)}번 가운데 {sum(found)}번 실패")
         except SystemExit:

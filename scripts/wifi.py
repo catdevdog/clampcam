@@ -22,6 +22,7 @@ from interop import PHONE, Pauses, decode, make_video
 ROOT = Path(__file__).resolve().parent.parent
 PC = str(Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/release/clampcam-cli").resolve())
 SWAPS = 20
+state = None
 failed = False
 
 
@@ -297,6 +298,11 @@ def swap(kind: str, cable: Cable | Tether, usb: str, count: int, env: dict, fold
         for name, act, path in (("끊을 때", cable.unplug, "Wi-Fi로"), ("이을 때", cable.plug, usb)):
             began = time.perf_counter()
             act()
+            if state:
+                while time.perf_counter() - began < 1.3 and not any(f"{path} 연결됨" in l for _, l in log.lines[seen:]):
+                    time.sleep(0.01)
+                if not any(f"{path} 연결됨" in l for _, l in log.lines[seen:]):
+                    print(f"진단 {name} 1.3초 동안 연결 안 됨\n멈춘 순간:", state()[-30000:], flush=True)
             seen, _, _ = log.wait(f"{path} 연결됨", seen)
             time.sleep(0.6)
             times = [began, *(t for t in list(arrivals) if t >= began - 0.05), time.perf_counter()]

@@ -113,14 +113,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { version: 10a, api: 29 }
-          - { version: 10b, api: 29 }
-          - { version: 10c, api: 29 }
-          - { version: 10d, api: 29 }
-          - { version: 10e, api: 29 }
-          - { version: 10f, api: 29 }
-          - { version: 10g, api: 29 }
-          - { version: 10h, api: 29 }
+          - { version: fresha, api: 29, kind: fresh }
+          - { version: swapa, api: 29, kind: swap }
+          - { version: freshb, api: 29, kind: fresh }
+          - { version: swapb, api: 29, kind: swap }
+          - { version: freshc, api: 29, kind: fresh }
+          - { version: swapc, api: 29, kind: swap }
+          - { version: freshd, api: 29, kind: fresh }
+          - { version: swapd, api: 29, kind: swap }
+          - { version: freshe, api: 29, kind: fresh }
+          - { version: swape, api: 29, kind: swap }
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -163,6 +165,8 @@ jobs:
           sleep 10
           adb install app-debug.apk
       - run: python3 scripts/wifi_device.py ./clampcam-cli view/view.yuv
+        env:
+          KIND: ${{ matrix.kind }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
