@@ -66,6 +66,19 @@ def tap(text: str) -> None:
     sys.exit(f"화면에 '{text}'이(가) 없음\n{screen()}")
 
 
+class Pulse:
+    """폰이 통째로 멈춘 시간을 잼. 앱만 멈추면 재지 않음."""
+
+    def __init__(self) -> None:
+        command = ["adb", "shell", "while cat /proc/uptime; do sleep 0.2; done"]
+        self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, encoding="utf-8")
+
+    def longest(self) -> float:
+        self.process.terminate()
+        times = [float(line.split()[0]) for line in self.process.communicate()[0].splitlines(keepends=True) if line.endswith("\n")]
+        return max((b - a for a, b in zip(times, times[1:])), default=0)
+
+
 def phone_log() -> str:
     """연결에 관한 기록만 돌려주고, 전체 기록은 그림 옆에 저장."""
     VIEW.with_name("phone.txt").write_text(adb("logcat", "-b", "all", "-d", "-v", "threadtime"), encoding="utf-8")
@@ -107,18 +120,27 @@ def main() -> None:
             shown = re.findall(r"clampcam-\w+", services)[-1:] or re.findall(rf"type {0x60009}", services)
             check("네트워크에 알림", bool(shown), " ".join(shown) or "없음")
 
-            battery(37, charging=False)
             out = folder / "out.h264"
-            got = subprocess.Popen(
-                [PC, "receive", "--wifi", "--seconds", "12", "--out", out], env=env, stderr=subprocess.PIPE, encoding="utf-8"
-            )
-            time.sleep(4)
-            battery(36, charging=True)
-            time.sleep(5)
-            picture("live")
-            said = got.communicate()[1]
-            frames, errors = decode(out)
-            ok = "Wi-Fi로 연결됨" in said and frames > 20
+            # Android 10 에뮬레이터는 스캔이 끝나고 가상 웹캠의 해상도를 바꿀 때 통째로 4초쯤 멈출 수 있음.
+            # PC는 3초 동안 응답이 없으면 끊으므로, 그때만 한 번 다시 함.
+            for last in (False, True):
+                battery(37, charging=False)
+                pulse = Pulse()
+                got = subprocess.Popen(
+                    [PC, "receive", "--wifi", "--seconds", "12", "--out", out], env=env, stderr=subprocess.PIPE, encoding="utf-8"
+                )
+                time.sleep(4)
+                battery(36, charging=True)
+                time.sleep(5)
+                picture("live")
+                said = got.communicate()[1]
+                stopped = pulse.longest()
+                frames, errors = decode(out)
+                ok = "Wi-Fi로 연결됨" in said and frames > 20
+                print(f"      폰이 통째로 멈춘 시간: 최대 {stopped:.1f}초", flush=True)
+                if ok or last or stopped < 2.5:
+                    break
+                print("      에뮬레이터가 멈춰 끊겼으므로 다시 시험", flush=True)
             check("Wi-Fi 수신", ok, f"{frames}프레임" + ("" if ok else f"\n{said[-1000:]}{phone_log()}"))
             levels = re.findall(r"폰 배터리 (.+)", said)
             # 최근 Android는 바뀐 값을 늦게 알려 줘, 바꾸기 전의 값이 먼저 올 수 있음.
